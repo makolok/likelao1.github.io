@@ -14,8 +14,9 @@ let hasSkipped = false;
 let hasSentDiscord = false;
 let teacherTempUnlocked = false;
 
-// 🤖 ตั้งค่า Discord Webhook URL จริงของคุณที่นี่
-const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1569554833038377013/B5QYG-dl3mJfGDvr9n-NTFgczn-3SeYsMlAOMlBhZVgxJn5q-CaBR7IrF-fN9w40bN8H';
+// 🤖 ส่งผ่าน Proxy (Cloudflare Worker บน Pages / server.js ตอนรันในเครื่อง)
+// Webhook เก็บเป็น Secret ฝั่งเซิร์ฟเวอร์เท่านั้น ห้ามฝังใน client
+const DISCORD_API_ENDPOINT = window.DISCORD_API_ENDPOINT || '/api/send-discord';
 
 window.addEventListener('DOMContentLoaded', () => {
     const savedName = localStorage.getItem('lao_quiz_student_name');
@@ -76,11 +77,13 @@ window.addEventListener('pageshow', (event) => {
 function sendToDiscordAPI(message) {
     const payload = { content: message };
     if (!navigator.onLine) { saveToOfflineQueue(payload); return; }
-    
-    fetch(DISCORD_WEBHOOK_URL, { 
-        method: 'POST', 
-        headers: { 'Content-Type': 'application/json' }, 
-        body: JSON.stringify(payload) 
+
+    fetch(DISCORD_API_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    }).then(response => {
+        if (!response.ok) saveToOfflineQueue(payload); // 503/502 -> เก็บไว้ส่งใหม่
     }).catch(() => { saveToOfflineQueue(payload); });
 }
 
@@ -92,16 +95,22 @@ function saveToOfflineQueue(payload) {
 
 function processOfflineQueue() {
     if (!navigator.onLine) return;
-    let queue = JSON.parse(localStorage.getItem('lao_quiz_offline_queue')) || [];
+    const queue = JSON.parse(localStorage.getItem('lao_quiz_offline_queue')) || [];
     if (queue.length === 0) return;
-    const payload = queue.shift();
-    localStorage.setItem('lao_quiz_offline_queue', JSON.stringify(queue));
-    
-    fetch(DISCORD_WEBHOOK_URL, { 
-        method: 'POST', 
-        headers: { 'Content-Type': 'application/json' }, 
-        body: JSON.stringify(payload) 
-    }).then(() => { processOfflineQueue(); }).catch(() => { queue.unshift(payload); localStorage.setItem('lao_quiz_offline_queue', JSON.stringify(queue)); });
+    const payload = queue[0]; // ยังไม่ลบออกจนกว่าจะส่งสำเร็จ
+
+    fetch(DISCORD_API_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    }).then(response => {
+        if (!response.ok) throw new Error('Proxy error: ' + response.status);
+        queue.shift();
+        localStorage.setItem('lao_quiz_offline_queue', JSON.stringify(queue));
+        processOfflineQueue();
+    }).catch(() => {
+        // ปล่อยคิวไว้ ลองใหม่ตอนออนไลน์/ reload ครั้งหน้า
+    });
 }
 
 function sendLoginNotificationToDiscord() {
@@ -343,34 +352,8 @@ function shuffleArray(array) {
     return array;
 }
 
-function teacherUnlock() {
-    const password = prompt("🔐 ໂໝດສຳລັບຄູສອນ\nກະລຸນາໃສ່ລະຫັດຜ່ານ:");
-    if (password === null) return;
-    const homeSelect = document.getElementById('homeCategory');
-    const filename = homeSelect && homeSelect.value ? homeSelect.value : currentCategoryFile;
-
-    if (password === "1234") {
-        teacherTempUnlocked = true;
-        localStorage.removeItem(`lao_quiz_study_passed_${filename}`);
-        localStorage.removeItem(`lao_quiz_quiz_passed_${filename}`);
-        localStorage.removeItem(`lao_quiz_teacher_secret_${filename}`);
-        if (homeSelect) { homeSelect.disabled = false; homeSelect.style.backgroundColor = '#475569'; }
-        localStorage.removeItem('lao_quiz_selected_category');
-        checkHomeUnlockStatus();
-        alert("🎉 ປົດລັອກແບບ **ຊົ່ວຄາວ** ສຳເລັດ!");
-    } else if (password === "77116687") {
-        localStorage.setItem(`lao_quiz_study_passed_${filename}`, 'true');
-        localStorage.setItem(`lao_quiz_quiz_passed_${filename}`, 'true');
-        localStorage.setItem(`lao_quiz_teacher_secret_${filename}`, 'true');
-        teacherTempUnlocked = false;
-        if (homeSelect) { homeSelect.disabled = false; homeSelect.style.backgroundColor = '#475569'; }
-        localStorage.removeItem('lao_quiz_selected_category');
-        checkHomeUnlockStatus();
-        alert("🎉 ປົດລັອກແບບ **ຖາວອນ** ສຳເລັດ!");
-    } else {
-        alert("❌ ລະຫັດຜ່ານບໍ່ຖືກຕ້ອງ!");
-    }
-}
+// ℹ️ ฟังก์ชัน teacherUnlock() อยู่ใน index.html เท่านั้น (Modal กล่องเดียวกับเมนูอื่น)
+//    เคยมีเวอร์ชัน prompt() ซ้ำอยู่ตรงนี้ ถูกลบออกเพื่อไม่ให้เขียนทับ Modal
 
 function checkHomeUnlockStatus() {
     const homeSelect = document.getElementById('homeCategory');
@@ -652,7 +635,7 @@ function loadQuestion() {
     optionsContainer.innerHTML = '';
     const laoLetters = ['ກ', 'ຂ', 'ຄ', 'ງ'];
 
-q.options.forEach((opt, idx) => {
+    q.options.forEach((opt, idx) => {
         const isChecked = userAnswers[currentQuestionIndex] === idx;
         
         // 🛠️ กำหนดค่าพื้นฐานร่วมกันตรงนี้ (ปรับ padding และ margin-bottom ให้แคบลงที่นี่จุดเดียว)

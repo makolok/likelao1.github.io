@@ -8,7 +8,14 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Quiz ໃບຂັບຂີ່">
+    <link rel="apple-touch-icon" href="/pwa-192x192.png">
     <meta name="theme-color" content="#0f172a">
+
+    <!-- OpenGraph สำหรับแชร์ลิงก์เข้า Facebook / LINE -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="ໂປຼແກມຮຽນ ຄຳຖາມສອບເສັງໃບຂັບຂີ່ - Lao Driving License Quiz">
+    <meta property="og:description" content="ໂຮງຮຽນສອນຂັບລົດບ້ານສາມັກຄີ - ລະບົບຝຶກເຮັດແບບທົດສອບສອບເສັງໃບຂັບຂີ່">
+    <meta property="og:image" content="/pwa-512x512.png">
 
     <title>ໂປຼແກມຮຽນ ຄຳຖາມສອບເສັງໃບຂັບຂີ່ - Lao Driving License Quiz</title>
     <link rel="stylesheet" href="style.css">
@@ -317,7 +324,6 @@
         }
 
         window.addEventListener('DOMContentLoaded', () => {
-            // รีเซ็ตสถานะชั่วคราวทุกครั้งที่เปิดหน้า index ใหม่ (ส่วนถาวรจะคงอยู่จนกว่าจะกดปุ่มล็อคคืน)
             regTempUnlocked = false;
             photoTempUnlocked = false;
             refreshRegistrationMenuButton();
@@ -605,7 +611,7 @@
         <div style="background: #1e293b; padding: 20px; border-radius: 12px; width: 90%; max-width: 320px; text-align: center; box-shadow: 0 4px 15px rgba(0,0,0,0.5); border: 2px solid #38bdf8;">
             <h3 style="color: #ffffff; margin-bottom: 12px; font-size: 1.1rem;">🔐 ໂໝດສຳລັບຄູສອນ</h3>
             <p style="color: #cbd5e1; font-size: 0.85rem; margin-bottom: 12px;">ກະລຸນາໃສ່ລະຫັດຜ່ານ:</p>
-            <input type="tel" inputmode="numeric" pattern="[0-9]*" id="custom-password-input" placeholder="ໃສ່ລະຫັດຜ່ານ..." style="width: 100% !important; box-sizing: border-box !important; padding: 10px !important; font-size: 1rem !important; border-radius: 6px !important; border: 2px solid #38bdf8 !important; background-color: #facc15 !important; background: #facc15 !important; color: #000000 !important; outline: none !important; font-weight: bold !important; text-align: center !important; margin-bottom: 15px !important;">
+            <input type="tel" inputmode="numeric" pattern="[0-9]*" id="custom-password-input" onkeydown="if(event.key==='Enter') submitPasswordModal();" placeholder="ໃສ່ລະຫັດຜ່ານ..." style="width: 100% !important; box-sizing: border-box !important; padding: 10px !important; font-size: 1rem !important; border-radius: 6px !important; border: 2px solid #38bdf8 !important; background-color: #facc15 !important; background: #facc15 !important; color: #000000 !important; outline: none !important; font-weight: bold !important; text-align: center !important; margin-bottom: 15px !important;">
             <div style="display: flex; gap: 8px;">
                 <button onclick="closePasswordModal()" style="flex: 1; padding: 10px; font-weight: bold; background: #64748b; color: white; border: none; border-radius: 6px; cursor: pointer;">ຍົກເລີກ</button>
                 <button onclick="submitPasswordModal()" style="flex: 1; padding: 10px; font-weight: bold; background: #0284c7; color: white; border: none; border-radius: 6px; cursor: pointer;">ຕົກລົງ</button>
@@ -639,7 +645,9 @@
         </div>
     </div>
 	
+    <script src="config.js"></script>
     <script src="app.js"></script>
+    <script src="pwa-install.js"></script>
     <!-- 💬 เชื่อมต่อระบบแชทเด้งเตือนวันสอบ -->
     <script src="reminder-widget.js"></script>
     <script>
@@ -656,7 +664,7 @@
 async function preloadAllQuizImages() {
     const quizFiles = ['ABC.txt', 'A.txt', 'AB.txt', 'B.txt', 'CDBC.txt'];
     if ('caches' in window) {
-        const cache = await caches.open('lao-quiz-cache-v4');
+        const cache = await caches.open('lao-quiz-cache-v5');
         
         quizFiles.forEach(async (file) => {
             try {
