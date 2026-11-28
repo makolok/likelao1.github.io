@@ -125,16 +125,16 @@
     window.pwaInstallManager = pwaManager;
 
     const IOS_STEPS = [
-        '1/3: ກົດປຸ່ມ [↑] ຢູ່ມຸມຂວາເທິງ (ຂ້າງຊື່ເວັບ) ຫຼື ແຖບລຸ່ມ ແລ້ວເລືອກ •••',
-        '2/3: ເລືອກແຖວ [+] Add to Home Screen (ເພີ່ມໃສ່ໜ້າຈໍຫຼັກ)',
-        '3/3: ກົດປຸ່ມ Add ຢູ່ມຸມຂວາເທິງ ເພື່ອຕິດຕັ້ງແອັບລົງໜ້າຈໍ'
+        '1/3: ກົດປຸ່ມແຊ [↑] (ຢູ່ມຸມຂວາເທິງ ຂ້າງຊື່ເວັບ ຫຼື ແຖບລຸ່ມ) ຖ້າບໍ່ເຫັນເມນູໃຫ້ກົດ •••',
+        '2/3: ເລື່ອນຫາແລ້ວກົດ [+] Add to Home Screen (ເພີ່ມໃສ່ໜ້າຈໍຫຼັກ)',
+        '3/3: ກວດຊື່ແອັບ ແລ້ວກົດ Add ຢູ່ມຸມຂວາເທິງ ໄອຄອນຈະຂຶ້ນໜ້າຈໍທັນທີ'
     ];
 
     const ANDROID_STEPS = [
-        '1/4: ກົດປຸ່ມ ⋮ ຢູ່ມຸມຂວາເທິງ ຫຼື ☰ ຢູ່ມຸມຂວາລຸ່ມ',
-        '2/4: ເລືອກ "ຕິດຕັ້ງແອັບ" (Install app)',
+        '1/4: ກົດປຸ່ມເມນູ ⋮ ຢູ່ມຸມຂວາເທິງ ຫຼື ☰ ຢູ່ມຸມຂວາລຸ່ມ (ແລ້ວແຕ່ລຸ້ນ/Browser)',
+        '2/4: ຖ້າມີໃຫ້ກົດ "ຕິດຕັ້ງແອັບ" (Install app) ເພື່ອຕິດຕັ້ງເປັນແອັບໂດຍກົງ',
         '3/4: ຖ້າບໍ່ມີຄຳວ່າຕິດຕັ້ງ ໃຫ້ເລືອກ "ເພີ່ມລົງໃນໜ້າຈໍຫຼັກ" / "ສ້າງທາງລັດ" / "ໜ້າຈໍຫຼັກ" / "ເພີ່ມອັດຕະໂນມັດ"',
-        '4/4: ກົດຢືນຢັນເພື່ອເພີ່ມໄອຄອນແອັບຂຶ້ນໜ້າໂຮມ'
+        '4/4: ກົດຢືນຢັນ (ເພີ່ມ / Add) ແລ້ວອອກໄປເບິ່ງໄອຄອນ Quiz ໃບຂັບຂີ່ ຢູ່ໜ້າຈໍຫຼັກ'
     ];
 
     let activePlatform = pwaManager.getState().isAndroid ? 'android' : 'ios';
@@ -151,36 +151,68 @@
     function renderPhoneSvg(platform, step) {
         if (platform === 'ios') {
             return `
-            <svg viewBox="0 0 250 112" width="100%" height="106" style="display:block;border-radius:8px;background:#0b1220;border:1px solid #334155;">
-                <rect x="62" y="4" width="126" height="104" rx="13" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
-                <rect x="70" y="11" width="110" height="16" rx="4" fill="#0f172a"/>
-                <text x="76" y="22" fill="#e2e8f0" font-size="6.8">quiz.app</text>
-                <text x="148" y="22" fill="#38bdf8" font-size="8.5" font-weight="bold">[↑]</text>
-                <text x="165" y="22" fill="#fbbf24" font-size="8.5" font-weight="bold">•••</text>
-                <rect x="74" y="32" width="102" height="46" rx="6" fill="#334155"/>
-                <text x="125" y="50" text-anchor="middle" fill="#38bdf8" font-size="7.5" font-weight="bold">iOS Safari (${step + 1}/3)</text>
-                <text x="125" y="64" text-anchor="middle" fill="#ffffff" font-size="7">[+] Add to Home Screen</text>
-                <rect x="70" y="83" width="110" height="18" rx="4" fill="#0f172a"/>
-                <text x="125" y="95" text-anchor="middle" fill="#38bdf8" font-size="8.5" font-weight="bold">←   →   [↑]   ⊞</text>
-                ${step === 0 ? `<line x1="153" y1="27" x2="153" y2="39" stroke="#facc15" stroke-width="2"/><line x1="125" y1="81" x2="125" y2="72" stroke="#facc15" stroke-width="2"/>` : ''}
-                ${step === 1 ? `<rect x="78" y="54" width="94" height="15" rx="3" fill="none" stroke="#22c55e" stroke-width="1.8"/>` : ''}
-                ${step === 2 ? `<circle cx="168" cy="39" r="7" fill="none" stroke="#f97316" stroke-width="1.8"/>` : ''}
+            <svg viewBox="0 0 360 176" width="100%" height="168" style="display:block;border-radius:10px;background:#09111e;border:1.5px solid #38bdf8;">
+                <rect x="78" y="6" width="204" height="164" rx="18" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+                <rect x="88" y="15" width="184" height="24" rx="6" fill="#0f172a"/>
+                <text x="96" y="30" fill="#e2e8f0" font-size="10.5" font-weight="bold">Safari • quiz.app</text>
+                <text x="214" y="31" fill="#38bdf8" font-size="13" font-weight="bold">[↑]</text>
+                <text x="242" y="31" fill="#fbbf24" font-size="13" font-weight="bold">•••</text>
+
+                <rect x="94" y="46" width="172" height="86" rx="9" fill="#334155"/>
+                <text x="180" y="65" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="bold">iPhone / iPad (ຂັ້ນ ${step + 1}/3)</text>
+                <rect x="104" y="73" width="152" height="22" rx="5" fill="${step === 1 ? '#14532d' : '#1e293b'}" stroke="${step === 1 ? '#4ade80' : '#475569'}" stroke-width="1.4"/>
+                <text x="180" y="88" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="bold">[+] Add to Home Screen</text>
+                <text x="180" y="111" text-anchor="middle" fill="#cbd5e1" font-size="9.5">ເພີ່ມລົງໃນໜ້າຈໍຫຼັກ (ບາງລຸ້ນກົດ ••• ກ່ອນ)</text>
+                <text x="180" y="124" text-anchor="middle" fill="#facc15" font-size="9.5" font-weight="bold">ຂັ້ນ 3: ກົດປຸ່ມ Add ມຸມຂວາເທິງ</text>
+
+                <rect x="88" y="138" width="184" height="24" rx="6" fill="#0f172a"/>
+                <text x="180" y="154" text-anchor="middle" fill="#38bdf8" font-size="12.5" font-weight="bold">←     →     [↑]     ⊞</text>
+
+                ${step === 0 ? `
+                    <circle cx="222" cy="27" r="10" fill="none" stroke="#facc15" stroke-width="2.4"/>
+                    <circle cx="250" cy="27" r="10" fill="none" stroke="#fb923c" stroke-width="2.2"/>
+                    <circle cx="195" cy="150" r="10" fill="none" stroke="#facc15" stroke-width="2.4"/>
+                ` : ''}
+                ${step === 1 ? `
+                    <rect x="102" y="71" width="156" height="26" rx="6" fill="none" stroke="#22c55e" stroke-width="2.5"/>
+                ` : ''}
+                ${step === 2 ? `
+                    <rect x="234" y="16" width="34" height="21" rx="5" fill="none" stroke="#f97316" stroke-width="2.5"/>
+                ` : ''}
             </svg>`;
         }
 
         return `
-        <svg viewBox="0 0 250 112" width="100%" height="106" style="display:block;border-radius:8px;background:#0b1220;border:1px solid #334155;">
-            <rect x="62" y="4" width="126" height="104" rx="13" fill="#1e293b" stroke="#22c55e" stroke-width="1.5"/>
-            <rect x="70" y="11" width="110" height="16" rx="4" fill="#0f172a"/>
-            <text x="76" y="22" fill="#e2e8f0" font-size="6.8">Android Browser</text>
-            <text x="171" y="22" fill="#facc15" font-size="10.5" font-weight="bold">⋮</text>
-            <rect x="74" y="32" width="102" height="46" rx="6" fill="#334155"/>
-            <text x="125" y="47" text-anchor="middle" fill="#4ade80" font-size="7.5" font-weight="bold">Android (${step + 1}/4)</text>
-            <text x="125" y="59" text-anchor="middle" fill="#ffffff" font-size="6.4">ຕິດຕັ້ງແອັບ / ເພີ່ມລົງໃນໜ້າຈໍຫຼັກ</text>
-            <text x="125" y="70" text-anchor="middle" fill="#cbd5e1" font-size="6">ສ້າງທາງລັດ / ໜ້າຈໍຫຼັກ / ເພີ່ມອັດຕະໂນມັດ</text>
-            <rect x="70" y="83" width="110" height="18" rx="4" fill="#0f172a"/>
-            <text x="171" y="95" fill="#facc15" font-size="9.5" font-weight="bold">☰</text>
-            ${step === 0 ? `<circle cx="173" cy="19" r="6.5" fill="none" stroke="#facc15" stroke-width="1.8"/><circle cx="173" cy="92" r="6.5" fill="none" stroke="#facc15" stroke-width="1.8"/>` : ''}
+        <svg viewBox="0 0 360 176" width="100%" height="168" style="display:block;border-radius:10px;background:#09111e;border:1.5px solid #22c55e;">
+            <rect x="78" y="6" width="204" height="164" rx="18" fill="#1e293b" stroke="#22c55e" stroke-width="2"/>
+            <rect x="88" y="15" width="184" height="24" rx="6" fill="#0f172a"/>
+            <text x="96" y="30" fill="#e2e8f0" font-size="10.5" font-weight="bold">Android Browser</text>
+            <text x="256" y="31" fill="#facc15" font-size="15" font-weight="bold">⋮</text>
+
+            <rect x="94" y="46" width="172" height="86" rx="9" fill="#334155"/>
+            <text x="180" y="63" text-anchor="middle" fill="#4ade80" font-size="11.5" font-weight="bold">Android (ຂັ້ນ ${step + 1}/4)</text>
+            <text x="180" y="79" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="bold">• ຕິດຕັ້ງແອັບ (Install app)</text>
+            <text x="180" y="95" text-anchor="middle" fill="#fde047" font-size="9.5" font-weight="bold">• ເພີ່ມລົງໃນໜ້າຈໍຫຼັກ / ສ້າງທາງລັດ</text>
+            <text x="180" y="110" text-anchor="middle" fill="#e2e8f0" font-size="9">• ໜ້າຈໍຫຼັກ / ເພີ່ມອັດຕະໂນມັດ</text>
+            <text x="180" y="124" text-anchor="middle" fill="#93c5fd" font-size="9">(ຊື່ເມນູຕ່າງກັນຕາມລຸ້ນ ແລະ Browser)</text>
+
+            <rect x="88" y="138" width="184" height="24" rx="6" fill="#0f172a"/>
+            <text x="110" y="154" fill="#94a3b8" font-size="11" font-weight="bold">←   ⌂</text>
+            <text x="255" y="154" fill="#facc15" font-size="14" font-weight="bold">☰</text>
+
+            ${step === 0 ? `
+                <circle cx="259" cy="27" r="10.5" fill="none" stroke="#facc15" stroke-width="2.4"/>
+                <circle cx="259" cy="150" r="10.5" fill="none" stroke="#facc15" stroke-width="2.4"/>
+            ` : ''}
+            ${step === 1 ? `
+                <rect x="99" y="67" width="162" height="17" rx="4" fill="none" stroke="#22c55e" stroke-width="2.2"/>
+            ` : ''}
+            ${step === 2 ? `
+                <rect x="99" y="84" width="162" height="32" rx="4" fill="none" stroke="#facc15" stroke-width="2.2"/>
+            ` : ''}
+            ${step === 3 ? `
+                <rect x="105" y="114" width="150" height="15" rx="4" fill="none" stroke="#38bdf8" stroke-width="2"/>
+            ` : ''}
         </svg>`;
     }
 
@@ -196,7 +228,7 @@
             btn.title = 'ວິທີຕິດຕັ້ງແອັບລົງໜ້າຈໍ';
             btn.innerHTML = '📲 ຕິດຕັ້ງ';
             btn.style.cssText =
-                'background:#0284c7;color:#ffffff;border:none;border-radius:5px;padding:3px 7px;font-size:0.72rem;font-weight:bold;cursor:pointer;margin-left:auto;margin-right:6px;white-space:nowrap;';
+                'background:#0284c7;color:#ffffff;border:none;border-radius:5px;padding:3px 7px;font-size:0.74rem;font-weight:bold;cursor:pointer;margin-left:auto;margin-right:6px;white-space:nowrap;';
             btn.onclick = () => openPWAModal(true);
 
             const lockBtn = bar.querySelector('img[onclick*="teacherUnlock"]');
@@ -212,48 +244,48 @@
         const sheet = document.createElement('div');
         sheet.id = 'pwa-install-sheet';
         sheet.style.cssText =
-            'display:none;position:fixed;inset:0;background:rgba(2,6,23,0.9);z-index:10060;justify-content:center;align-items:center;padding:10px;overflow:hidden;box-sizing:border-box;';
+            'display:none;position:fixed;inset:0;background:rgba(2,6,23,0.92);z-index:10060;justify-content:center;align-items:center;padding:8px;overflow:hidden;box-sizing:border-box;';
 
         sheet.innerHTML = `
-            <div style="width:100%;max-width:390px;max-height:96dvh;overflow:hidden;background:#1e293b;border:2px solid #38bdf8;border-radius:14px;padding:11px;color:#ffffff;display:flex;flex-direction:column;gap:7px;box-sizing:border-box;">
+            <div style="width:100%;max-width:440px;max-height:97dvh;overflow:hidden;background:#1e293b;border:2px solid #38bdf8;border-radius:14px;padding:12px;color:#ffffff;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                    <span style="font-size:0.92rem;font-weight:bold;color:#38bdf8;">📲 ຕິດຕັ້ງແອັບລົງໜ້າຈໍ</span>
-                    <button type="button" id="pwa-sheet-close" style="background:#334155;color:#fff;border:none;border-radius:6px;padding:3px 8px;font-size:0.78rem;font-weight:bold;cursor:pointer;">✕ ປິດ</button>
+                    <span style="font-size:1.02rem;font-weight:bold;color:#38bdf8;">📲 ຕິດຕັ້ງແອັບລົງໜ້າຈໍ</span>
+                    <button type="button" id="pwa-sheet-close" style="background:#334155;color:#fff;border:none;border-radius:7px;padding:5px 10px;font-size:0.86rem;font-weight:bold;cursor:pointer;">✕ ປິດ</button>
                 </div>
 
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-                    <button type="button" id="pwa-btn-ios" style="padding:5px;border-radius:7px;border:none;font-size:0.78rem;font-weight:bold;cursor:pointer;"> iPhone (3 ຂັ້ນ)</button>
-                    <button type="button" id="pwa-btn-android" style="padding:5px;border-radius:7px;border:none;font-size:0.78rem;font-weight:bold;cursor:pointer;">🤖 Android (4 ຂັ້ນ)</button>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;">
+                    <button type="button" id="pwa-btn-ios" style="padding:7px 8px;border-radius:8px;border:none;font-size:0.9rem;font-weight:bold;cursor:pointer;"> iPhone (3 ຂັ້ນ)</button>
+                    <button type="button" id="pwa-btn-android" style="padding:7px 8px;border-radius:8px;border:none;font-size:0.9rem;font-weight:bold;cursor:pointer;">🤖 Android (4 ຂັ້ນ)</button>
                 </div>
 
-                <div id="pwa-inapp-panel" style="display:none;background:#0f172a;border:1px solid #f59e0b;border-radius:9px;padding:6px;text-align:center;">
-                    <div id="pwa-inapp-text" style="font-size:0.7rem;color:#fbbf24;font-weight:bold;margin-bottom:4px;"></div>
-                    <a id="pwa-open-external-btn" href="#" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:8px 10px;background:linear-gradient(90deg,#0284c7,#16a34a);color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;font-size:0.9rem;box-sizing:border-box;">
-                        <img src="/pwa-192x192.png" alt="Logo" onerror="this.src='icon-192.png'" style="width:22px;height:22px;border-radius:50%;background:#fff;padding:1px;">
+                <div id="pwa-inapp-panel" style="display:none;background:#0f172a;border:1.5px solid #f59e0b;border-radius:10px;padding:8px;text-align:center;">
+                    <div id="pwa-inapp-text" style="font-size:0.82rem;color:#fbbf24;font-weight:bold;margin-bottom:6px;line-height:1.3;"></div>
+                    <a id="pwa-open-external-btn" href="#" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:11px 12px;background:linear-gradient(90deg,#0284c7,#16a34a);color:#ffffff;text-decoration:none;border-radius:9px;font-weight:bold;font-size:1.05rem;box-sizing:border-box;box-shadow:0 4px 10px rgba(0,0,0,0.35);">
+                        <img src="/pwa-192x192.png" alt="Logo" onerror="this.src='icon-192.png'" style="width:28px;height:28px;border-radius:50%;background:#fff;padding:2px;">
                         <span>ກົດເຂົ້າໄດ້ເລີຍເດີ</span>
-                        <span>👆</span>
+                        <span style="font-size:1.2rem;">👆</span>
                     </a>
                 </div>
 
-                <div style="display:grid;grid-template-columns:1fr 82px;gap:6px;align-items:center;">
+                <div style="display:grid;grid-template-columns:1fr 104px;gap:8px;align-items:center;">
                     <div id="pwa-svg-preview"></div>
-                    <div style="background:#0f172a;border:1px solid #475569;border-radius:8px;padding:5px 4px;text-align:center;height:106px;display:flex;flex-direction:column;justify-content:center;align-items:center;box-sizing:border-box;">
-                        <div style="font-size:0.6rem;color:#94a3b8;margin-bottom:2px;">ໄອຄອນໜ້າໂຮມ</div>
-                        <img src="/pwa-192x192.png" alt="Home App Icon" onerror="this.src='icon-192.png'" style="width:34px;height:34px;border-radius:8px;background:#fff;padding:2px;">
-                        <div style="font-size:0.62rem;color:#fff;font-weight:bold;margin-top:3px;line-height:1.1;">Quiz ໃບຂັບຂີ່</div>
+                    <div style="background:#0f172a;border:1.5px solid #475569;border-radius:10px;padding:8px 6px;text-align:center;height:168px;display:flex;flex-direction:column;justify-content:center;align-items:center;box-sizing:border-box;">
+                        <div style="font-size:0.75rem;color:#94a3b8;font-weight:bold;margin-bottom:4px;">ໄອຄອນໜ້າໂຮມ</div>
+                        <img src="/pwa-192x192.png" alt="Home App Icon" onerror="this.src='icon-192.png'" style="width:52px;height:52px;border-radius:12px;background:#fff;padding:3px;">
+                        <div style="font-size:0.84rem;color:#ffffff;font-weight:bold;margin-top:6px;line-height:1.2;">Quiz ໃບຂັບຂີ່</div>
                     </div>
                 </div>
 
-                <div style="background:#0f172a;border-radius:8px;padding:7px;border:1px solid #334155;">
-                    <div id="pwa-step-caption" style="font-size:0.75rem;line-height:1.32;color:#f8fafc;font-weight:bold;min-height:34px;"></div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:5px;margin-top:5px;">
-                        <button type="button" id="pwa-step-prev" style="padding:4px 7px;border-radius:6px;border:none;background:#334155;color:#fff;font-size:0.72rem;font-weight:bold;cursor:pointer;">◀ ກ່ອນ</button>
-                        <button type="button" id="pwa-step-speak" style="flex:1;padding:4px 7px;border-radius:6px;border:none;background:#7e22ce;color:#fff;font-size:0.72rem;font-weight:bold;cursor:pointer;">🔊 ອ່ານຂັ້ນນີ້</button>
-                        <button type="button" id="pwa-step-next" style="padding:4px 7px;border-radius:6px;border:none;background:#334155;color:#fff;font-size:0.72rem;font-weight:bold;cursor:pointer;">ຖັດ ▶</button>
+                <div style="background:#0f172a;border-radius:10px;padding:9px;border:1.5px solid #334155;">
+                    <div id="pwa-step-caption" style="font-size:0.95rem;line-height:1.4;color:#f8fafc;font-weight:bold;min-height:46px;"></div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:8px;">
+                        <button type="button" id="pwa-step-prev" style="padding:7px 11px;border-radius:7px;border:none;background:#334155;color:#fff;font-size:0.86rem;font-weight:bold;cursor:pointer;">◀ ກ່ອນ</button>
+                        <button type="button" id="pwa-step-speak" style="flex:1;padding:7px 10px;border-radius:7px;border:none;background:#7e22ce;color:#fff;font-size:0.88rem;font-weight:bold;cursor:pointer;">🔊 ອ່ານຂັ້ນນີ້</button>
+                        <button type="button" id="pwa-step-next" style="padding:7px 11px;border-radius:7px;border:none;background:#334155;color:#fff;font-size:0.86rem;font-weight:bold;cursor:pointer;">ຖັດ ▶</button>
                     </div>
                 </div>
 
-                <button type="button" id="pwa-one-tap-install" style="display:none;width:100%;padding:8px;border-radius:8px;border:none;background:#16a34a;color:#ffffff;font-size:0.85rem;font-weight:bold;cursor:pointer;">⚡ ຕິດຕັ້ງແອັບທັນທີ (1 ແຕະ)</button>
+                <button type="button" id="pwa-one-tap-install" style="display:none;width:100%;padding:10px;border-radius:9px;border:none;background:#16a34a;color:#ffffff;font-size:0.98rem;font-weight:bold;cursor:pointer;">⚡ ຕິດຕັ້ງແອັບທັນທີ (1 ແຕະ)</button>
             </div>
         `;
 
