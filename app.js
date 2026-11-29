@@ -1,22 +1,23 @@
 ﻿let quizQuestions = [];
 let currentQuestionIndex = 0;
 let userAnswers = {};
-let isAnswered = false; 
+let isAnswered = false;
 
 let correctCount = 0;
 let wrongCount = 0;
-let wrongQuestionsList = []; 
+let wrongQuestionsList = [];
 let currentCategoryFile = 'ABC.txt';
-let currentMode = 'quiz'; 
-let hasSkipped = false; 
+let currentMode = 'quiz';
+let hasSkipped = false;
 
 // 🛡️ ตัวแปรสำหรับป้องกันการส่ง Discord ซ้ำซ้อนในรอบนั้นๆ
 let hasSentDiscord = false;
 let teacherTempUnlocked = false;
+let isFlushingOfflineQueue = false;
 
-// 🤖 ส่งผ่าน Proxy (Cloudflare Worker บน Pages / server.js ตอนรันในเครื่อง)
-// Webhook เก็บเป็น Secret ฝั่งเซิร์ฟเวอร์เท่านั้น ห้ามฝังใน client
-const DISCORD_API_ENDPOINT = window.DISCORD_API_ENDPOINT || '/api/send-discord';
+// 🤖 ตั้งค่า Discord Webhook URL จริงของคุณที่นี่
+const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1569554833038377013/B5QYG-dl3mJfGDvr9n-NTFgczn-3SeYsMlAOMlBhZVgxJn5q-CaBR7IrF-fN9w40bN8H';
+const DISCORD_OFFLINE_QUEUE_KEY = 'lao_quiz_offline_queue';
 
 window.addEventListener('DOMContentLoaded', () => {
     const savedName = localStorage.getItem('lao_quiz_student_name');
@@ -70,46 +71,112 @@ window.addEventListener('DOMContentLoaded', () => {
     sendLoginNotificationToDiscord();
 });
 
-window.addEventListener('pageshow', (event) => {
+window.addEventListener('pageshow', () => {
     checkHomeUnlockStatus();
+    processOfflineQueue();
 });
+
+function isValidDiscordWebhook(url) {
+    return typeof url === 'string' && /^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[\w-]+$/i.test(url.trim());
+}
+
+async function postPayloadToDiscord(payload) {
+    if (!isValidDiscordWebhook(DISCORD_WEBHOOK_URL)) {
+        console.warn('Discord Webhook URL ไม่ถูกต้องหรือยังไม่ได้ตั้งค่า');
+        return false;
+    }
+
+    // Discord จำกัดความยาว content สูงสุด 2000 ตัวอักษร
+    const safeContent = String(payload && payload.content ? payload.content : '').slice(0, 1990);
+    if (!safeContent) return true;
+
+    const bodyJson = JSON.stringify({ content: safeContent });
+
+    // วิธีที่ 1: ส่งแบบ JSON ปกติเพื่อตรวจสถานะการตอบกลับ (เช่น 401/404/429)
+    try {
+        const res = await fetch(DISCORD_WEBHOOK_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: bodyJson
+        });
+        if (res.ok || res.status === 204) {
+            return true;
+        }
+        if (res.status === 401 || res.status === 404) {
+            console.error('Discord Webhook ใช้งานไม่ได้ (HTTP ' + res.status + ') — อาจถูกลบหรือสร้าง Token ใหม่');
+            return false;
+        }
+    } catch (_) {
+        // หากติด CORS หรือเครือข่ายชั่วคราว ให้ลองส่งแบบ no-cors ด้านล่าง
+    }
+
+    // วิธีที่ 2: Fallback แบบ no-cors (ใช้ text/plain เพื่อเลี่ยง preflight บางเบราว์เซอร์)
+    try {
+        await fetch(DISCORD_WEBHOOK_URL, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: bodyJson
+        });
+        return true;
+    } catch (err) {
+        console.error('ส่งข้อความไป Discord ไม่สำเร็จ:', err);
+        return false;
+    }
+}
 
 function sendToDiscordAPI(message) {
     const payload = { content: message };
-    if (!navigator.onLine) { saveToOfflineQueue(payload); return; }
+    if (!navigator.onLine) {
+        saveToOfflineQueue(payload);
+        return;
+    }
 
-    fetch(DISCORD_API_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-    }).then(response => {
-        if (!response.ok) saveToOfflineQueue(payload); // 503/502 -> เก็บไว้ส่งใหม่
-    }).catch(() => { saveToOfflineQueue(payload); });
+    postPayloadToDiscord(payload).then((sent) => {
+        if (!sent) {
+            saveToOfflineQueue(payload);
+        } else {
+            processOfflineQueue();
+        }
+    });
 }
 
 function saveToOfflineQueue(payload) {
-    let queue = JSON.parse(localStorage.getItem('lao_quiz_offline_queue')) || [];
-    queue.push(payload);
-    localStorage.setItem('lao_quiz_offline_queue', JSON.stringify(queue));
+    try {
+        const queue = JSON.parse(localStorage.getItem(DISCORD_OFFLINE_QUEUE_KEY)) || [];
+        queue.push(payload);
+        // เก็บสูงสุด 50 รายการล่าสุด ป้องกัน localStorage เต็ม
+        if (queue.length > 50) queue.splice(0, queue.length - 50);
+        localStorage.setItem(DISCORD_OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+    } catch (_) {}
 }
 
-function processOfflineQueue() {
-    if (!navigator.onLine) return;
-    const queue = JSON.parse(localStorage.getItem('lao_quiz_offline_queue')) || [];
-    if (queue.length === 0) return;
-    const payload = queue[0]; // ยังไม่ลบออกจนกว่าจะส่งสำเร็จ
+async function processOfflineQueue() {
+    if (!navigator.onLine || isFlushingOfflineQueue) return;
+    isFlushingOfflineQueue = true;
 
-    fetch(DISCORD_API_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-    }).then(response => {
-        if (!response.ok) throw new Error('Proxy error: ' + response.status);
-        queue.shift();
-        localStorage.setItem('lao_quiz_offline_queue', JSON.stringify(queue));
-        processOfflineQueue();
-    }).catch(() => {
-        // ปล่อยคิวไว้ ลองใหม่ตอนออนไลน์/ reload ครั้งหน้า
+    try {
+        while (navigator.onLine) {
+            const queue = JSON.parse(localStorage.getItem(DISCORD_OFFLINE_QUEUE_KEY)) || [];
+            if (queue.length === 0) break;
+
+            const nextPayload = queue[0];
+            const sent = await postPayloadToDiscord(nextPayload);
+            if (!sent) break;
+
+            queue.shift();
+            localStorage.setItem(DISCORD_OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+        }
+    } finally {
+        isFlushingOfflineQueue = false;
+    }
+}
+
+function formatLaosDateTime() {
+    return new Date().toLocaleString('lo-LA', {
+        timeZone: 'Asia/Vientiane',
+        dateStyle: 'short',
+        timeStyle: 'medium'
     });
 }
 
@@ -123,14 +190,21 @@ function sendLoginNotificationToDiscord() {
     if (!name || !phone) return;
 
     const homeSelect = document.getElementById('homeCategory');
-    const selectedCategory = homeSelect ? homeSelect.value : currentCategoryFile;
+    const selectedCategory = homeSelect && homeSelect.value ? homeSelect.value : currentCategoryFile;
     const licenseType = selectedCategory ? selectedCategory.replace('.txt', '') : 'ບໍ່ໄດ້ລະບຸ';
+    const loginTime = formatLaosDateTime();
 
-    const loginTime = new Date().toLocaleString('lo-LA', { 
-        timeZone: 'Asia/Vientiane',
-        dateStyle: 'short', 
-        timeStyle: 'medium' 
-    });
+    const buildLoginMessage = (gpsText) =>
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `🔔 📚 **ນັກຮຽນເຂົ້າຮຽນ (ເທືອທີ ${visitCount})** 📚 🔔\n` +
+        `👤 ຊື່: ${name} (ອາຍຸ: ${age || '-'} ປີ)\n` +
+        `📞 ເບີໂທ: ${phone}\n` +
+        `📅 ວັນສອບ: ${examDate}\n` +
+        `🚗 ປະເພດ: ${licenseType}\n` +
+        `⏰ ເວລາ: ${loginTime}\n` +
+        `📍 ຕຳແໜ່ງ GPS: ${gpsText}\n` +
+        `📌 ສະຖານະ: ເຂົ້າຮຽນ ✅\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━`;
 
     if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
@@ -138,71 +212,36 @@ function sendLoginNotificationToDiscord() {
                 const lat = position.coords.latitude;
                 const lon = position.coords.longitude;
                 const mapsLink = `https://www.google.com/maps?q=${lat},${lon}`;
-
-                const message = `━━━━━━━━━━━━━━━━━━━━━━\n` +
-                                `🔔 📚 **ນັກຮຽນເຂົ້າຮຽນ (ເທືອທີ ${visitCount})** 📚 🔔\n` +
-                                `👤 ຊື່: ${name} (ອາຍຸ: ${age || '-'} ປີ)\n` +
-                                `📞 ເບີໂທ: ${phone}\n` +
-                                `📅 วันสอบ: ${examDate}\n` +
-                                `🚗 ປະເພດ: ${licenseType}\n` +
-                                `⏰ ເວລາ: ${loginTime}\n` +
-                                `📍 ຕຳແໜ່ງ GPS: [ຮຽນຢູ່ໄສ](${mapsLink})\n` +
-                                `📌 ສະຖານະ: ເຂົ້າຮຽນ ✅\n` +
-                                `━━━━━━━━━━━━━━━━━━━━━━`;
-                sendToDiscordAPI(message);
+                sendToDiscordAPI(buildLoginMessage(`[ຮຽນຢູ່ໄສ](${mapsLink})`));
             },
             () => {
-                const message = `━━━━━━━━━━━━━━━━━━━━━━\n` +
-                                `🔔 📚 **ນັກຮຽນເຂົ້າຮຽນ (ເທືອທີ ${visitCount})** 📚 🔔\n` +
-                                `👤 ຊື່: ${name} (ອາຍຸ: ${age || '-'} ປີ)\n` +
-                                `📞 ເບີໂທ: ${phone}\n` +
-                                `📅 วันสอบ: ${examDate}\n` +
-                                `🚗 ປະເພດ: ${licenseType}\n` +
-                                `⏰ ເວລາ: ${loginTime}\n` +
-                                `📍 ຕຳແໜ່ງ GPS: ⚠️ ປະຕິເສດການແບ່ງປັນຕຳແໜ່ງ\n` +
-                                `📌 ສະຖານະ: ເຂົ້າຮຽນ ✅\n` +
-                                `━━━━━━━━━━━━━━━━━━━━━━`;
-                sendToDiscordAPI(message);
+                sendToDiscordAPI(buildLoginMessage('⚠️ ປະຕິເສດການແບ່ງປັນຕຳແໜ່ງ'));
             },
-            { enableHighAccuracy: true }
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
         );
     } else {
-        const message = `━━━━━━━━━━━━━━━━━━━━━━\n` +
-                        `🔔 📚 **ນັກຮຽນເຂົ້າຮຽນ (ເທືອທີ ${visitCount})** 📚 🔔\n` +
-                        `👤 ຊື່: ${name} (ອາຍຸ: ${age || '-'} ປີ)\n` +
-                        `📞 ເບີໂທ: ${phone}\n` +
-                        `📅 วันสอบ: ${examDate}\n` +
-                        `🚗 ປະເພດ: ${licenseType}\n` +
-                        `⏰ ເວລາ: ${loginTime}\n` +
-                        `📍 ຕຳແໜ່ງ GPS: ⚠️ ເບຣົາເຊີບໍ່ຮອງຮັບ Geolocation\n` +
-                        `📌 ສະຖານະ: ເຂົ້າຮຽນ ✅\n` +
-                        `━━━━━━━━━━━━━━━━━━━━━━`;
-        sendToDiscordAPI(message);
+        sendToDiscordAPI(buildLoginMessage('⚠️ ເບຣົາເຊີບໍ່ຮອງຮັບ Geolocation'));
     }
 }
 
 function sendClassStartingNotification(modeName) {
-    const name = localStorage.getItem('lao_quiz_student_name');
-    const age = localStorage.getItem('lao_quiz_student_age');
-    const phone = localStorage.getItem('lao_quiz_student_phone');
+    const name = localStorage.getItem('lao_quiz_student_name') || 'ບໍ່ລະບຸຊື່';
+    const age = localStorage.getItem('lao_quiz_student_age') || '-';
+    const phone = localStorage.getItem('lao_quiz_student_phone') || '-';
     const examDate = localStorage.getItem('lao_quiz_exam_date') || 'ບໍ່ໄດ້ລະບຸ';
-    const licenseType = currentCategoryFile.replace('.txt', '');
+    const licenseType = (currentCategoryFile || 'ABC.txt').replace('.txt', '');
+    const currentTime = formatLaosDateTime();
 
-    const currentTime = new Date().toLocaleString('lo-LA', { 
-        timeZone: 'Asia/Vientiane',
-        dateStyle: 'short', 
-        timeStyle: 'medium' 
-    });
-
-    const message = `━━━━━━━━━━━━━━━━━━━━━━\n` +
-                    `📖 🚀 **ນັກຮຽນເຂົ້າຮຽນ** 🚀 📖\n` +
-                    `👤 ຊື່: ${name} (ອາຍຸ: ${age} ປີ)\n` +
-                    `📞 ເບີໂທ: ${phone}\n` +
-                    `📅 วันสอบ: ${examDate}\n` +
-                    `🚗 ປະເພດ: ${licenseType}\n` +
-                    `⏰ ເວລາ: ${currentTime}\n` +
-                    `📌 ເຂົ້າຮຽນ: **${modeName}** ✅\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━`;
+    const message =
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `📖 🚀 **ນັກຮຽນເຂົ້າຮຽນ** 🚀 📖\n` +
+        `👤 ຊື່: ${name} (ອາຍຸ: ${age} ປີ)\n` +
+        `📞 ເບີໂທ: ${phone}\n` +
+        `📅 ວັນສອບ: ${examDate}\n` +
+        `🚗 ປະເພດ: ${licenseType}\n` +
+        `⏰ ເວລາ: ${currentTime}\n` +
+        `📌 ເຂົ້າຮຽນ: **${modeName}** ✅\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━`;
     sendToDiscordAPI(message);
 }
 
@@ -227,10 +266,9 @@ function sendResultsToDiscord(statusText) {
     const age = localStorage.getItem('lao_quiz_student_age') || '-';
     const phone = localStorage.getItem('lao_quiz_student_phone') || '-';
     const examDate = localStorage.getItem('lao_quiz_exam_date') || 'ບໍ່ໄດ້ລະບຸ';
-    
-    const licenseType = currentCategoryFile.replace('.txt', '');
-    
-    let modeName = '';
+    const licenseType = (currentCategoryFile || 'ABC.txt').replace('.txt', '');
+
+    let modeName = currentMode;
     if (currentMode === 'study') modeName = '📖 1. ໂໝດອ່ານຮຽນຮູ້';
     else if (currentMode === 'quiz') modeName = '📝 2. ໂໝດແບບທົດສອບ';
     else if (currentMode === 'random') modeName = '🔀 3. ໂໝດສະຫຼັບຄຳຖາມ';
@@ -247,28 +285,25 @@ function sendResultsToDiscord(statusText) {
         completedRounds = rounds.r3;
     }
 
-    const currentTime = new Date().toLocaleString('lo-LA', { 
-        timeZone: 'Asia/Vientiane',
-        dateStyle: 'short', 
-        timeStyle: 'medium' 
-    });
+    const currentTime = formatLaosDateTime();
 
-    const message = `━━━━━━━━━━━━━━━━━━━━━━\n` +
-                    `📊 📉 **ສະລຸບການຮຽນ/ສອບເສັງ** 📉 📊\n` +
-                    `👤 ຊື່: ${name} (ອາຍຸ: ${age} ປີ)\n` +
-                    `📞 ເບີໂທ: ${phone}\n` +
-                    `📅 วันสอบ: ${examDate}\n` +
-                    `🚗 ປະເພດ: ${licenseType}\n` +
-                    `📌 ໝວດ: ${modeName}\n` +
-                    `⏰ ເວລາ: ${currentTime}\n` +
-                    `----------------------------------\n` +
-                    `✅ ຕອບຖືກ: ${correctCount} ຂໍ້\n` +
-                    `❌ ຕອບຜິດ: ${wrongCount} ຂໍ້\n` +
-                    `🏆 ສອບຜ່ານ: ${passedRounds} ຮອບ | 🔄 ອ່ານຈົບ: ${completedRounds} ຮອບ\n` +
-                    `🔄 **ອ່ານຈົບລວມ (ໝວດ 2, 3, 5):** ${rounds.total} ຮອບ\n` +
-                    `   • ໝວດ 2: ${rounds.r2} ຮອບ | ໝວດ 3: ${rounds.r3} ຮອບ | ໝວດ 5: ${rounds.r5} ຮອບ\n` +
-                    `📌 ສະຖານະ: ${statusText}\n` +
-                    `━━━━━━━━━━━━━━━━━━━━━━`;
+    const message =
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `📊 📉 **ສະລຸບການຮຽນ/ສອບເສັງ** 📉 📊\n` +
+        `👤 ຊື່: ${name} (ອາຍຸ: ${age} ປີ)\n` +
+        `📞 ເບີໂທ: ${phone}\n` +
+        `📅 ວັນສອບ: ${examDate}\n` +
+        `🚗 ປະເພດ: ${licenseType}\n` +
+        `📌 ໝວດ: ${modeName}\n` +
+        `⏰ ເວລາ: ${currentTime}\n` +
+        `----------------------------------\n` +
+        `✅ ຕອບຖືກ: ${correctCount} ຂໍ້\n` +
+        `❌ ຕອບຜິດ: ${wrongCount} ຂໍ້\n` +
+        `🏆 ສອບຜ່ານ: ${passedRounds} ຮອບ | 🔄 ອ່ານຈົບ: ${completedRounds} ຮອບ\n` +
+        `🔄 **ອ່ານຈົບລວມ (ໝວດ 2, 3, 5):** ${rounds.total} ຮອບ\n` +
+        `   • ໝວດ 2: ${rounds.r2} ຮອບ | ໝວດ 3: ${rounds.r3} ຮອບ | ໝວດ 5: ${rounds.r5} ຮອບ\n` +
+        `📌 ສະຖານະ: ${statusText}\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━`;
     sendToDiscordAPI(message);
 }
 
@@ -296,11 +331,11 @@ function validateAndStartApp(mode) {
         return;
     }
 
-    const filename = homeSelect ? homeSelect.value : currentCategoryFile;
-    const isStudyPassed = (localStorage.getItem(`lao_quiz_study_passed_${filename}`) === 'true') || teacherTempUnlocked || (localStorage.getItem(`lao_quiz_teacher_secret_${filename}`) === 'true');
-    const isQuizPassed = (localStorage.getItem(`lao_quiz_quiz_passed_${filename}`) === 'true') || teacherTempUnlocked || (localStorage.getItem(`lao_quiz_teacher_secret_${filename}`) === 'true');
-    const savedWrong = JSON.parse(localStorage.getItem('lao_quiz_wrong_' + filename)) || [];
+    const filename = homeSelect && homeSelect.value ? homeSelect.value : currentCategoryFile;
     const isPermanentUnlocked = (localStorage.getItem(`lao_quiz_teacher_secret_${filename}`) === 'true') || teacherTempUnlocked;
+    const isStudyPassed = (localStorage.getItem(`lao_quiz_study_passed_${filename}`) === 'true') || isPermanentUnlocked;
+    const isQuizPassed = (localStorage.getItem(`lao_quiz_quiz_passed_${filename}`) === 'true') || isPermanentUnlocked;
+    const savedWrong = JSON.parse(localStorage.getItem('lao_quiz_wrong_' + filename)) || [];
 
     if (mode === 'quiz' && !isStudyPassed) {
         alert('⚠️ ຍັງບໍ່ສາມາດເຂົ້າໃຊ້ງານໄດ້!\nກະລຸນາອ່ານໂໝດອ່ານຮຽນຮູ້ (ໝວດ 1) ໃຫ້ຈົບທຸກຂໍ້ກ່ອນ.');
@@ -323,7 +358,7 @@ function validateAndStartApp(mode) {
     localStorage.setItem('lao_quiz_student_phone', phone);
     if (examDate) localStorage.setItem('lao_quiz_exam_date', examDate);
 
-    if (homeSelect) {
+    if (homeSelect && homeSelect.value) {
         currentCategoryFile = homeSelect.value;
         localStorage.setItem('lao_quiz_selected_category', currentCategoryFile);
     }
@@ -334,7 +369,7 @@ function validateAndStartApp(mode) {
     if (examDateInput) examDateInput.disabled = true;
     if (homeSelect) homeSelect.disabled = true;
 
-    let modeText = '';
+    let modeText = mode;
     if (mode === 'study') modeText = '📖 ໝວດ 1 (ໂໝດອ່ານຮຽນຮູ້)';
     else if (mode === 'quiz') modeText = '📝 ໝວດ 2 (ໂໝດແບບທົດສອບ)';
     else if (mode === 'random') modeText = '🔀 ໝວດ 3 (ໂໝດສະຫຼັບຄຳຖາມ)';
@@ -352,8 +387,34 @@ function shuffleArray(array) {
     return array;
 }
 
-// ℹ️ ฟังก์ชัน teacherUnlock() อยู่ใน index.html เท่านั้น (Modal กล่องเดียวกับเมนูอื่น)
-//    เคยมีเวอร์ชัน prompt() ซ้ำอยู่ตรงนี้ ถูกลบออกเพื่อไม่ให้เขียนทับ Modal
+function teacherUnlock() {
+    const password = prompt("🔐 ໂໝດສຳລັບຄູສອນ\nກະລຸນາໃສ່ລະຫັດຜ່ານ:");
+    if (password === null) return;
+    const homeSelect = document.getElementById('homeCategory');
+    const filename = homeSelect && homeSelect.value ? homeSelect.value : currentCategoryFile;
+
+    if (password === "1234") {
+        teacherTempUnlocked = true;
+        localStorage.removeItem(`lao_quiz_study_passed_${filename}`);
+        localStorage.removeItem(`lao_quiz_quiz_passed_${filename}`);
+        localStorage.removeItem(`lao_quiz_teacher_secret_${filename}`);
+        if (homeSelect) { homeSelect.disabled = false; homeSelect.style.backgroundColor = '#475569'; }
+        localStorage.removeItem('lao_quiz_selected_category');
+        checkHomeUnlockStatus();
+        alert("🎉 ປົດລັອກແບບ **ຊົ່ວຄາວ** ສຳເລັດ!");
+    } else if (password === "77116687") {
+        localStorage.setItem(`lao_quiz_study_passed_${filename}`, 'true');
+        localStorage.setItem(`lao_quiz_quiz_passed_${filename}`, 'true');
+        localStorage.setItem(`lao_quiz_teacher_secret_${filename}`, 'true');
+        teacherTempUnlocked = false;
+        if (homeSelect) { homeSelect.disabled = false; homeSelect.style.backgroundColor = '#475569'; }
+        localStorage.removeItem('lao_quiz_selected_category');
+        checkHomeUnlockStatus();
+        alert("🎉 ປົດລັອກແບບ **ຖາວອນ** ສຳເລັດ!");
+    } else {
+        alert("❌ ລະຫັດຜ່ານບໍ່ຖືກຕ້ອງ!");
+    }
+}
 
 function checkHomeUnlockStatus() {
     const homeSelect = document.getElementById('homeCategory');
@@ -366,12 +427,12 @@ function checkHomeUnlockStatus() {
     const btn4 = document.getElementById('btn-mode-4');
     const btn5 = document.getElementById('btn-category-5');
 
-    const isStudyPassed = (localStorage.getItem(`lao_quiz_study_passed_${filename}`) === 'true') || teacherTempUnlocked || (localStorage.getItem(`lao_quiz_teacher_secret_${filename}`) === 'true');
-    const isQuizPassed = (localStorage.getItem(`lao_quiz_quiz_passed_${filename}`) === 'true') || teacherTempUnlocked || (localStorage.getItem(`lao_quiz_teacher_secret_${filename}`) === 'true');
-    
+    const isPermanentUnlocked = (localStorage.getItem(`lao_quiz_teacher_secret_${filename}`) === 'true') || teacherTempUnlocked;
+    const isStudyPassed = (localStorage.getItem(`lao_quiz_study_passed_${filename}`) === 'true') || isPermanentUnlocked;
+    const isQuizPassed = (localStorage.getItem(`lao_quiz_quiz_passed_${filename}`) === 'true') || isPermanentUnlocked;
+
     const savedWrong = JSON.parse(localStorage.getItem('lao_quiz_wrong_' + filename)) || [];
     const hasWrongQuestions = savedWrong.length > 0;
-    const isPermanentUnlocked = (localStorage.getItem(`lao_quiz_teacher_secret_${filename}`) === 'true') || teacherTempUnlocked;
 
     const quizState = JSON.parse(localStorage.getItem('lao_quiz_state_quiz_' + filename)) || {};
     const quizAnsweredCount = quizState.userAnswers ? Object.keys(quizState.userAnswers).length : 0;
@@ -406,7 +467,7 @@ function checkHomeUnlockStatus() {
         if (!isQuizPassed) {
             btn3.style.background = '#64748b';
             btn3.style.color = '#cbd5e1';
-            btn3.innerHTML = `🔒 3. ໂໝດສະຫຼັບຄຳຖາມ (${randomAnsweredCount} ຂໍ້) - [ຕ້ອງເຮັດໝວດ 2 ໃຫ້ສร็จກ່ອນ]`;
+            btn3.innerHTML = `🔒 3. ໂໝດສະຫຼັບຄຳຖາມ (${randomAnsweredCount} ຂໍ້) - [ຕ້ອງເຮັດໝວດ 2 ໃຫ້ສຳເລັດກ່ອນ]`;
         } else if (hasWrongQuestions && !isPermanentUnlocked) {
             btn3.style.background = '#64748b';
             btn3.style.color = '#cbd5e1';
@@ -422,7 +483,7 @@ function checkHomeUnlockStatus() {
         if (!isQuizPassed) {
             btn5.style.background = '#64748b';
             btn5.style.color = '#cbd5e1';
-            btn5.innerHTML = `🔒 5. ໝວດທີ 5 (${randomAnsweredCount} ຂໍ້) - [ຕ້ອງເຮັດໝວດ 2 ໃຫ້ສร็จກ່ອນ]`;
+            btn5.innerHTML = `🔒 5. ໝວດທີ 5 (${randomAnsweredCount} ຂໍ້) - [ຕ້ອງເຮັດໝວດ 2 ໃຫ້ສຳເລັດກ່ອນ]`;
         } else if (hasWrongQuestions && !isPermanentUnlocked) {
             btn5.style.background = '#64748b';
             btn5.style.color = '#cbd5e1';
@@ -441,11 +502,11 @@ function startApp(mode) {
         currentCategoryFile = homeSelect.value;
         localStorage.setItem('lao_quiz_selected_category', currentCategoryFile);
     }
-    
+
     currentMode = mode;
-    hasSkipped = false; 
-    hasSentDiscord = false; 
-    
+    hasSkipped = false;
+    hasSentDiscord = false;
+
     const innerSelect = document.getElementById('licenseCategory');
     if (innerSelect) innerSelect.value = currentCategoryFile;
 
@@ -459,7 +520,7 @@ function startApp(mode) {
     else if (currentMode === 'review_wrong') quizBox.style.backgroundColor = '#996600';
 
     document.getElementById('live-score-board').style.display = (currentMode === 'study') ? 'none' : 'flex';
-    
+
     const roundBanner = document.getElementById('round-counter-banner');
     if (roundBanner) {
         if (currentMode === 'quiz' || currentMode === 'random') {
@@ -477,10 +538,10 @@ function updateRoundCounterBanner() {
     const filename = currentCategoryFile;
     const r2 = parseInt(localStorage.getItem(`lao_quiz_rounds_quiz_${filename}`)) || 0;
     const r3 = parseInt(localStorage.getItem(`lao_quiz_rounds_random_${filename}`)) || 0;
-    
+
     const passedCountEl = document.getElementById('passed-rounds-count');
     const completedCountEl = document.getElementById('completed-rounds-count');
-    
+
     if (currentMode === 'quiz') {
         const passedRounds = getPassedRoundsForMode('quiz');
         if (passedCountEl) passedCountEl.innerText = passedRounds;
@@ -495,8 +556,8 @@ function updateRoundCounterBanner() {
 function goHome() {
     document.getElementById('main-quiz-wrapper').style.display = 'none';
     document.getElementById('home-screen').style.display = 'flex';
-    document.getElementById('main-quiz-box').style.backgroundColor = '#1e3a8a'; 
-    checkHomeUnlockStatus(); 
+    document.getElementById('main-quiz-box').style.backgroundColor = '#1e3a8a';
+    checkHomeUnlockStatus();
 }
 
 async function fetchQuestions(filename, isRestoring = false) {
@@ -506,7 +567,7 @@ async function fetchQuestions(filename, isRestoring = false) {
     document.getElementById('question-text').innerText = 'ກຳລັງໂຫຼດຂໍ້ສອບຈາກ ' + filename + '...';
     document.getElementById('options-container').innerHTML = '';
     document.getElementById('image-container').innerHTML = '';
-    
+
     try {
         if (currentMode === 'review_wrong') {
             const savedWrong = localStorage.getItem('lao_quiz_wrong_' + filename);
@@ -521,7 +582,7 @@ async function fetchQuestions(filename, isRestoring = false) {
             if (!response.ok) throw new Error('ไม่พบไฟล์ ' + filename);
             const textData = await response.text();
             quizQuestions = parseCsvInsideTxt(textData);
-            
+
             if (!isRestoring) {
                 const storageKey = 'lao_quiz_state_' + currentMode + '_' + filename;
                 const savedData = localStorage.getItem(storageKey);
@@ -544,15 +605,15 @@ async function fetchQuestions(filename, isRestoring = false) {
                 if (currentMode === 'random') shuffleArray(quizQuestions);
             }
         }
-        
+
         isAnswered = (currentMode === 'study') ? true : (userAnswers[currentQuestionIndex] !== undefined);
         updateLiveScore();
-        
+
         if (quizQuestions.length > 0) {
             loadQuestion();
         } else {
             if (currentMode === 'review_wrong') {
-                showReviewWrongCompleteScreen(); 
+                showReviewWrongCompleteScreen();
             } else {
                 document.getElementById('question-text').innerText = 'ບໍ່ມີຂໍ້ສອບ';
             }
@@ -581,7 +642,7 @@ function parseCsvInsideTxt(text) {
         if (parts.length < 6) return;
         const qText = parts[0];
         let ansNum = 1;
-        try { ansNum = parseInt(parts[1]) || 1; } catch(e) { ansNum = 1; }
+        try { ansNum = parseInt(parts[1]) || 1; } catch (e) { ansNum = 1; }
         const ansIndex = ansNum - 1;
         let options = [];
         for (let i = 2; i <= 5; i++) {
@@ -637,8 +698,7 @@ function loadQuestion() {
 
     q.options.forEach((opt, idx) => {
         const isChecked = userAnswers[currentQuestionIndex] === idx;
-        
-        // 🛠️ กำหนดค่าพื้นฐานร่วมกันตรงนี้ (ปรับ padding และ margin-bottom ให้แคบลงที่นี่จุดเดียว)
+
         let baseStyle = "display: flex !important; align-items: center !important; padding: 6px 10px !important; border-radius: 8px !important; margin-bottom: 4px !important; cursor: pointer !important; font-size: 1.0rem !important; line-height: 1.3 !important; font-weight: bold !important; color: #ffffff !important; box-shadow: none !important;";
         let optionStyle = baseStyle + " background: transparent !important; background-color: transparent !important; border: none !important;";
 
@@ -649,13 +709,13 @@ function loadQuestion() {
         } else {
             if (isAnswered) {
                 if (idx === q.answer) {
-                    optionStyle = baseStyle + " font-size: 0.9rem !important; background-color: #15803d !important; border: 1px solid #16a34a !important;"; 
+                    optionStyle = baseStyle + " font-size: 0.9rem !important; background-color: #15803d !important; border: 1px solid #16a34a !important;";
                 } else if (isChecked && idx !== q.answer) {
-                    optionStyle = baseStyle + " font-size: 0.9rem !important; background-color: #b91c1c !important; border: 1px solid #dc2626 !important;"; 
+                    optionStyle = baseStyle + " font-size: 0.9rem !important; background-color: #b91c1c !important; border: 1px solid #dc2626 !important;";
                 }
             }
         }
-		
+
         const letterLabel = laoLetters[idx] || (idx + 1);
         optionsContainer.innerHTML += `
             <label class="option-label" onclick="selectOption(${idx})" style="${optionStyle}">
@@ -687,7 +747,7 @@ function loadQuestion() {
         if (bottomBarWrapper) bottomBarWrapper.style.setProperty('display', 'flex', 'important');
         updateBottomBarState();
     }
-	
+
     saveQuizState();
 }
 
@@ -699,7 +759,7 @@ function selectOptionByLetter(index) {
 
 function selectOption(index) {
     if (currentMode === 'study') return;
-    if (isAnswered) return; 
+    if (isAnswered) return;
 
     userAnswers[currentQuestionIndex] = index;
     isAnswered = true;
@@ -726,7 +786,7 @@ function selectOption(index) {
     }
     updateLiveScore();
     saveQuizState();
-    loadQuestion(); 
+    loadQuestion();
 }
 
 function updateLiveScore() {
@@ -808,17 +868,17 @@ function finishExamOrNext() {
 
         checkHomeUnlockStatus();
         sendResultsToDiscord(isPassed ? 'ສອບເສັງຜ່ານ ✅' : 'ສອບເສັງບໍ່ຜ່ານ ❌');
-        
+
         updateRoundCounterBanner();
         showResults();
     } else if (currentMode === 'review_wrong') {
         let remainingWrong = JSON.parse(localStorage.getItem('lao_quiz_wrong_' + currentCategoryFile)) || [];
         if (remainingWrong.length > 0) {
             alert(`⚠️ ຍັງມີຂໍ້ທີ່ຕອບຜິດຄ້າງຢູ່ ${remainingWrong.length} ຂໍ້!`);
-            startApp('review_wrong'); 
+            startApp('review_wrong');
         } else {
             sendResultsToDiscord('ແກ້ໄຂຂໍ້ຜິດຄົບຖ້ວນສົມບູນ 🎯');
-            showReviewWrongCompleteScreen(); 
+            showReviewWrongCompleteScreen();
         }
     }
 }
@@ -831,13 +891,13 @@ function updateBottomBarState() {
 
     if (isCompleted) {
         btnImg.src = 'send.png';
-        btnImg.onerror = function() {
+        btnImg.onerror = function () {
             this.onerror = null;
             this.src = 'data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'60\' height=\'45\'><rect width=\'100%\' height=\'100%\' fill=\'%2315803d\' rx=\'6\'/><text x=\'50%\' y=\'55%\' fill=\'white\' font-size=\'13\' font-weight=\'bold\' text-anchor=\'middle\' dominant-baseline=\'middle\'>ສົ່ງ</text></svg>';
         };
     } else {
         btnImg.src = 'back.png';
-        btnImg.onerror = function() {
+        btnImg.onerror = function () {
             this.onerror = null;
             this.src = 'data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'60\' height=\'45\'><rect width=\'100%\' height=\'100%\' fill=\'%23dc2626\' rx=\'6\'/><text x=\'50%\' y=\'55%\' fill=\'white\' font-size=\'13\' font-weight=\'bold\' text-anchor=\'middle\' dominant-baseline=\'middle\'>ກັບ</text></svg>';
         };
@@ -871,7 +931,7 @@ function showReviewWrongCompleteScreen() {
 function showResults() {
     document.getElementById('quiz-screen').style.display = 'none';
     document.getElementById('result-screen').style.display = 'block';
-    
+
     document.getElementById('final-score').innerText = `ຜິດພາດ: ${wrongCount} ຂໍ້ (ຈາກ ${quizQuestions.length} ຂໍ້)`;
     const isPassed = wrongCount <= 10;
     document.getElementById('score-message').innerText = isPassed ? `🎉 ຍິນດີດ້ວຍ! ທ່ານຜ່ານການສອບເສັງ` : `❌ ທ່ານບໍ່ຜ່ານການສອບເສັງ`;
@@ -921,9 +981,9 @@ function openCategory5() {
     }
 
     let selectedCategory = homeSelect && homeSelect.value ? homeSelect.value : (localStorage.getItem('lao_quiz_selected_category') || 'ABC.txt');
-    const isQuizPassed = (localStorage.getItem(`lao_quiz_quiz_passed_${selectedCategory}`) === 'true') || teacherTempUnlocked || (localStorage.getItem(`lao_quiz_teacher_secret_${selectedCategory}`) === 'true');
-    const savedWrong = JSON.parse(localStorage.getItem('lao_quiz_wrong_' + selectedCategory)) || [];
     const isPermanentUnlocked = (localStorage.getItem(`lao_quiz_teacher_secret_${selectedCategory}`) === 'true') || teacherTempUnlocked;
+    const isQuizPassed = (localStorage.getItem(`lao_quiz_quiz_passed_${selectedCategory}`) === 'true') || isPermanentUnlocked;
+    const savedWrong = JSON.parse(localStorage.getItem('lao_quiz_wrong_' + selectedCategory)) || [];
 
     if (!isQuizPassed) {
         alert('⚠️ ຍັງບໍ່ສາມາດເຂົ້າໃຊ້ງານ ໝວດ 5 ໄດ້!\nກະລຸນາເຮັດແບບທົດສອບ (ໝວດ 2) ໃຫ້ເສັດກ່ອນ.');
@@ -942,22 +1002,19 @@ function openCategory5() {
     localStorage.setItem('lao_quiz_selected_category', selectedCategory);
 
     const licenseTypeOnly = selectedCategory.replace('.txt', '').toUpperCase();
-    const currentTime = new Date().toLocaleString('lo-LA', { 
-        timeZone: 'Asia/Vientiane',
-        dateStyle: 'short', 
-        timeStyle: 'medium' 
-    });
+    const currentTime = formatLaosDateTime();
 
-    let startMsg = `━━━━━━━━━━━━━━━━━━━━━━\n` +
-                   `📚 🚀 ນັກຮຽນກຳລັງເລີ່ມເຂົ້າຮຽນ ໝວດທີ 5 ແລ້ວ 🚀 📚\n` +
-                   `👤 ຊື່: ${name} (ອາຍຸ: ${age} ປີ)\n` +
-                   `📞 ເບີໂທ: ${phone}\n` +
-                   `📅 วันสอบ: ${examDate || 'ບໍ່ໄດ້ລະບຸ'}\n` +
-                   `🚗 ປະເພດ: ${licenseTypeOnly}\n` +
-                   `⏰ ເວລາ: ${currentTime}\n` +
-                   `📌 ສະຖານະ: ເຂົ້າຮຽນໝວດ 5 ✅\n` +
-                   `━━━━━━━━━━━━━━━━━━━━━━`;
-    
+    const startMsg =
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `📚 🚀 ນັກຮຽນກຳລັງເລີ່ມເຂົ້າຮຽນ ໝວດທີ 5 ແລ້ວ 🚀 📚\n` +
+        `👤 ຊື່: ${name} (ອາຍຸ: ${age} ປີ)\n` +
+        `📞 ເບີໂທ: ${phone}\n` +
+        `📅 ວັນສອບ: ${examDate || 'ບໍ່ໄດ້ລະບຸ'}\n` +
+        `🚗 ປະເພດ: ${licenseTypeOnly}\n` +
+        `⏰ ເວລາ: ${currentTime}\n` +
+        `📌 ສະຖານະ: ເຂົ້າຮຽນໝວດ 5 ✅\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━`;
+
     sendToDiscordAPI(startMsg);
 
     setTimeout(() => { window.location.href = 'category5.html'; }, 300);
