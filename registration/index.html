@@ -343,7 +343,7 @@
     <div class="row">
       <label>ວັນ​ທີ່​ຂໍ​ເສັງ:</label>
       <div class="input-group">
-        <input id="examDate" type="text" placeholder="ວັນ/ເດືອນ/ປີ" />
+        <input id="examDate" type="text" value="10/12/2026" placeholder="ວັນ/ເດືອນ/ປີ" />
         <button type="button" onclick="startVoice('examDate', this)">🎤 ເວົ້າລາວ</button>
       </div>
     </div>
@@ -382,16 +382,19 @@
 
     <div class="row">
       <label>ເກີດຢູ່ ບ້ານ:</label>
-      <div class="input-group">
-        <input id="birthVillage" type="text" placeholder="ບ້ານເກີດ" />
-        <button type="button" onclick="startVoice('birthVillage', this)">🎤 ເວົ້າລາວ</button>
-      </div>
+      <select id="birthVillage">
+        <option value="">-- ເລືອກບ້ານເກີດ --</option>
+        <option value="ໜອງໄກ່ໂອກ" selected>ໜອງໄກ່ໂອກ</option>
+        <option value="ດາກບ໋ອກ">ດາກບ໋ອກ</option>
+        <option value="ວັງຕັດນ້ອຍ">ວັງຕັດນ້ອຍ</option>
+        <option value="ວັງຕັດໃຫຍ່">ວັງຕັດໃຫຍ່</option>
+      </select>
     </div>
 
     <div class="row">
       <label>ເມືອງ:</label>
       <div class="input-group">
-        <input id="district" type="text" placeholder="ເມືອງ" />
+        <input id="district" type="text" value="ຊານໄຊ" placeholder="ເມືອງ" />
         <button type="button" onclick="startVoice('district', this)">🎤 ເວົ້າລາວ</button>
       </div>
     </div>
@@ -399,7 +402,7 @@
     <div class="row">
       <label>ແຂວງ:</label>
       <div class="input-group">
-        <input id="province" type="text" placeholder="ແຂວງ" />
+        <input id="province" type="text" value="ອັດຕະປື" placeholder="ແຂວງ" />
         <button type="button" onclick="startVoice('province', this)">🎤 ເວົ້າລາວ</button>
       </div>
     </div>
@@ -416,7 +419,7 @@
       <label>ອາຊີບ:</label>
       <select id="occupation">
         <option value="">-- ເລືອກອາຊີບ --</option>
-        <option value="ປະຊາຊົນ">ປະຊາຊົນ</option>
+        <option value="ປະຊາຊົນ" selected>ປະຊາຊົນ</option>
         <option value="ພະນັກງານ">ພະນັກງານ</option>
         <option value="ນັກຮຽນ">ນັກຮຽນ</option>
         <option value="ນັກສຶກສາ">ນັກສຶກສາ</option>
@@ -429,7 +432,7 @@
       <select id="batchSet">
         <option value="">-- ເລືອກຊຸດ --</option>
         <option value="14">14</option>
-        <option value="15">15</option>
+        <option value="15" selected>15</option>
         <option value="16">16</option>
         <option value="17">17</option>
         <option value="18">18</option>
@@ -460,7 +463,7 @@
       <label>ປະ​ເພດ:</label>
       <select id="licenseType">
         <option value="">-- ເລືອກປະເພດໃບຂັບຂີ່ --</option>
-        <option value="A">A</option>
+        <option value="A" selected>A</option>
         <option value="B">B</option>
         <option value="C">C</option>
         <option value="D">D</option>
@@ -529,6 +532,6 @@
     </table>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=20261203_1"></script>
 </body>
 </html>

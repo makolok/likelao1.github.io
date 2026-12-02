@@ -6,6 +6,14 @@ const DEFAULT_CLOUD_SYNC_URL = "https://likelao1-96736.firebaseio.com/";
 const GOOGLE_SHEET_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxkoZDs4MJiCIO6ZCLzyvmcQ4FyJ4g6TyjzpLPFcSlaKrnzThMNIFb1zhrcWgti-XNn/exec";
 const PRINT_PAGE_URL = "petition_form.html";
 
+const DEFAULT_EXAM_DATE = "10/12/2026";
+const DEFAULT_BIRTH_VILLAGE = "ໜອງໄກ່ໂອກ";
+const DEFAULT_BIRTH_VILLAGE_OPTIONS = ["ໜອງໄກ່ໂອກ", "ດາກບ໋ອກ", "ວັງຕັດນ້ອຍ", "ວັງຕັດໃຫຍ່"];
+const DEFAULT_DISTRICT = "ຊານໄຊ";
+const DEFAULT_PROVINCE = "ອັດຕະປື";
+const DEFAULT_OCCUPATION = "ປະຊາຊົນ";
+const DEFAULT_BATCH_SET = "15";
+const DEFAULT_LICENSE_TYPE = "A";
 const DEFAULT_NATIONALITY = "ລາວ / LAO";
 const DEFAULT_SCHOOL_NAME = "ຮຮ.ສອນຂັບລົດບ້ານສາມັກຄີ";
 const DEFAULT_OTHER_INFO = "ສອບເສັງໃໝ່";
@@ -14,6 +22,8 @@ const BATCH_SET_MIN = 14;
 const BATCH_SET_MAX = 30;
 const PAUSE_GAP_MS = 800; // หยุดพักเกิน 0.8 วินาที ถือว่าขึ้นคำ/ส่วนใหม่
 const SYNC_INTERVAL_MS = 2500; // ดึงข้อมูลล่าสุดทุก 2.5 วินาที
+const OFFLINE_RETRY_INTERVAL_MS = 10000; // เมื่อเชื่อมต่อไม่ได้ ให้ลองใหม่ทุก 10 วินาที ไม่ให้ถี่จนค้าง
+const FETCH_TIMEOUT_MS = 4500; // ตัดเวลาค้างของ fetch เมื่อ Firebase ตอบช้า/บล็อก
 
 const REQUIRED_FORM_FIELDS = [
   { key: "examDate", inputId: "examDate", label: "ວັນ​ທີ່​ຂໍ​ເສັງ (วันขอสอบ)" },
@@ -45,7 +55,9 @@ function validateRequiredFormFields(data) {
 let rows = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
 let cloudSyncUrl = (localStorage.getItem(CLOUD_URL_STORAGE_KEY) || DEFAULT_CLOUD_SYNC_URL || "").trim();
 let syncTimerId = null;
+let watchdogTimerId = null;
 let isSyncBusy = false;
+let syncStartedAt = 0;
 let connectionState = cloudSyncUrl ? "connecting" : "connecting"; // "online" | "connecting" | "offline"
 let lastSyncedAtText = "";
 
@@ -57,11 +69,24 @@ let isNewSessionByInput = {};
 
 let tableSearchKeyword = "";
 
+function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  if (typeof AbortController === "undefined") {
+    return Promise.race([
+      fetch(url, options),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), timeoutMs))
+    ]);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+populateBirthVillageOptions();
 populateBatchSetOptions();
 bindLaoNameAutoSpacing();
 initCloudSyncUI();
 initStudentCodeField(true);
-initFixedFields();
+initFixedFields(true);
 renderTable();
 startCloudSyncLoop();
 
@@ -84,6 +109,22 @@ function openPrintPage(selectedIndex = null) {
   window.location.href = targetUrl;
 }
 
+// สร้างตัวเลือกดรอปดาวน์ ເກີດຢູ່ ບ້ານ อัตโนมัติ (หากยังไม่มีใน HTML)
+function populateBirthVillageOptions() {
+  const selectEl = document.getElementById("birthVillage");
+  if (!selectEl || selectEl.tagName !== "SELECT") return;
+
+  const existingValues = new Set(Array.from(selectEl.options).map((opt) => opt.value));
+  for (const village of DEFAULT_BIRTH_VILLAGE_OPTIONS) {
+    if (!existingValues.has(village)) {
+      const opt = document.createElement("option");
+      opt.value = village;
+      opt.textContent = village;
+      selectEl.appendChild(opt);
+    }
+  }
+}
+
 // สร้างตัวเลือกดรอปดาวน์ ຊຸດ ตั้งแต่ 14 ถึง 30 อัตโนมัติ (หากยังไม่มีใน HTML)
 function populateBatchSetOptions() {
   const selectEl = document.getElementById("batchSet");
@@ -101,7 +142,42 @@ function populateBatchSetOptions() {
   }
 }
 
-function initFixedFields() {
+function initFixedFields(force = false) {
+  const examDateEl = document.getElementById("examDate");
+  if (examDateEl && (force || !examDateEl.value.trim())) {
+    examDateEl.value = DEFAULT_EXAM_DATE;
+  }
+
+  const birthVillageEl = document.getElementById("birthVillage");
+  if (birthVillageEl && (force || !birthVillageEl.value.trim())) {
+    birthVillageEl.value = DEFAULT_BIRTH_VILLAGE;
+  }
+
+  const districtEl = document.getElementById("district");
+  if (districtEl && (force || !districtEl.value.trim())) {
+    districtEl.value = DEFAULT_DISTRICT;
+  }
+
+  const provinceEl = document.getElementById("province");
+  if (provinceEl && (force || !provinceEl.value.trim())) {
+    provinceEl.value = DEFAULT_PROVINCE;
+  }
+
+  const occupationEl = document.getElementById("occupation");
+  if (occupationEl && (force || !occupationEl.value)) {
+    occupationEl.value = DEFAULT_OCCUPATION;
+  }
+
+  const batchSetEl = document.getElementById("batchSet");
+  if (batchSetEl && (force || !batchSetEl.value)) {
+    batchSetEl.value = DEFAULT_BATCH_SET;
+  }
+
+  const licenseTypeEl = document.getElementById("licenseType");
+  if (licenseTypeEl && (force || !licenseTypeEl.value)) {
+    licenseTypeEl.value = DEFAULT_LICENSE_TYPE;
+  }
+
   const schoolEl = document.getElementById("schoolName");
   if (schoolEl) {
     schoolEl.value = DEFAULT_SCHOOL_NAME;
@@ -200,7 +276,7 @@ function saveCloudSyncUrl() {
     localStorage.setItem(CLOUD_URL_STORAGE_KEY, raw);
     connectionState = "connecting";
     updateSyncStatusLabel("ກຳລັງເຊື່ອມຕໍ່...", "connecting", "ກຳລັງເຊື່ອມຕໍ່");
-    pullRowsFromCloud(true);
+    startCloudSyncLoop();
   } else {
     localStorage.removeItem(CLOUD_URL_STORAGE_KEY);
     connectionState = "connecting";
@@ -209,11 +285,16 @@ function saveCloudSyncUrl() {
 }
 
 function manualRefreshFromCloud() {
+  initFixedFields(false);
   if (!cloudSyncUrl) {
     initStudentCodeField(true);
     renderTable();
     updateSyncStatusLabel("ອັບເດດແລ້ວ", "connecting", "ໂໝດໃນເຄື່ອງ");
     return;
+  }
+  // ปลดล็อกสถานะค้างหากรอบก่อนหน้าค้าง
+  if (isSyncBusy && Date.now() - syncStartedAt > FETCH_TIMEOUT_MS + 1500) {
+    isSyncBusy = false;
   }
   updateSyncStatusLabel("ກຳລັງກວດສອບ...", "connecting", "ກຳລັງເຊື່ອມຕໍ່");
   pullRowsFromCloud(true);
@@ -222,15 +303,45 @@ function manualRefreshFromCloud() {
 function startCloudSyncLoop() {
   if (syncTimerId) {
     clearInterval(syncTimerId);
+    syncTimerId = null;
   }
+  if (watchdogTimerId) {
+    clearInterval(watchdogTimerId);
+    watchdogTimerId = null;
+  }
+
   if (cloudSyncUrl) {
     pullRowsFromCloud(true);
   }
-  syncTimerId = setInterval(() => {
-    if (cloudSyncUrl && !isSyncBusy) {
-      pullRowsFromCloud(false);
+
+  // ตัวเฝ้าระวังไม่ให้ลูป sync หยุดทำงานหรือค้าง isSyncBusy ตลอดกาล
+  watchdogTimerId = setInterval(() => {
+    if (isSyncBusy && Date.now() - syncStartedAt > FETCH_TIMEOUT_MS + 2000) {
+      isSyncBusy = false;
     }
-  }, SYNC_INTERVAL_MS);
+    if (!syncTimerId) {
+      scheduleSyncInterval(connectionState === "offline" ? OFFLINE_RETRY_INTERVAL_MS : SYNC_INTERVAL_MS);
+    }
+  }, 4000);
+
+  scheduleSyncInterval(connectionState === "offline" ? OFFLINE_RETRY_INTERVAL_MS : SYNC_INTERVAL_MS);
+}
+
+function scheduleSyncInterval(intervalMs) {
+  if (syncTimerId) {
+    clearInterval(syncTimerId);
+  }
+  syncTimerId = setInterval(() => {
+    if (!cloudSyncUrl) return;
+    if (isSyncBusy) {
+      if (Date.now() - syncStartedAt > FETCH_TIMEOUT_MS + 2000) {
+        isSyncBusy = false;
+      } else {
+        return;
+      }
+    }
+    pullRowsFromCloud(false);
+  }, intervalMs);
 }
 
 function normalizeCloudRowsPayload(payload) {
@@ -259,13 +370,19 @@ async function pullRowsFromCloud(forceUpdateInput = false) {
   const endpoint = normalizeFirebaseEndpoint(cloudSyncUrl);
   if (!endpoint) return;
 
+  if (isSyncBusy && Date.now() - syncStartedAt <= FETCH_TIMEOUT_MS + 2000) {
+    return;
+  }
+
   if (connectionState !== "online") {
     setConnectionIndicator("connecting", "ກຳລັງເຊື່ອມຕໍ່");
   }
 
+  const prevState = connectionState;
   isSyncBusy = true;
+  syncStartedAt = Date.now();
   try {
-    const res = await fetch(`${endpoint}?t=${Date.now()}`, { cache: "no-store" });
+    const res = await fetchWithTimeout(`${endpoint}?t=${Date.now()}`, { cache: "no-store" }, FETCH_TIMEOUT_MS);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const remoteRows = sortRowsByStudentCode(normalizeCloudRowsPayload(data));
@@ -275,7 +392,9 @@ async function pullRowsFromCloud(forceUpdateInput = false) {
     const hasChanged = prevJson !== nextJson;
 
     rows = remoteRows;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+    } catch (_) {}
     lastSyncedAtText = formatCurrentClockTime();
     connectionState = "online";
     renderTable();
@@ -290,10 +409,18 @@ async function pullRowsFromCloud(forceUpdateInput = false) {
     if (shouldRefreshCode) {
       initStudentCodeField(true);
     }
+    initFixedFields(false);
+
+    if (prevState === "offline") {
+      scheduleSyncInterval(SYNC_INTERVAL_MS);
+    }
 
     updateSyncStatusLabel(hasChanged ? "ອັບເດດໃໝ່" : "ເຊື່ອມຕໍ່ປົກກະຕິ", "online", "ເຊື່ອມຕໍ່ສຳເລັດ");
   } catch (err) {
     connectionState = "offline";
+    if (prevState !== "offline") {
+      scheduleSyncInterval(OFFLINE_RETRY_INTERVAL_MS);
+    }
     updateSyncStatusLabel(`ເຊື່ອມຕໍ່ຂັດຂ້ອງ (ໃຊ້ຂໍ້ມູນໃນເຄື່ອງຊົ່ວຄາວ): ${err.message}`, "offline", "ເຊື່ອມຕໍ່ບໍ່ໄດ້");
   } finally {
     isSyncBusy = false;
@@ -308,16 +435,17 @@ async function pushRowToCloud(rowData) {
   const safeKey = normalizeCodeKey(rowData.studentCode).replace(/[^A-Z0-9_-]/g, "") || `ROW_${Date.now()}`;
   const itemEndpoint = `${baseUrl}/${safeKey}.json`;
 
-  const res = await fetch(itemEndpoint, {
+  const res = await fetchWithTimeout(itemEndpoint, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(rowData)
-  });
+  }, FETCH_TIMEOUT_MS);
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
   lastSyncedAtText = formatCurrentClockTime();
   connectionState = "online";
+  scheduleSyncInterval(SYNC_INTERVAL_MS);
   updateSyncStatusLabel("ບັນທຶກຂຶ້ນຄລາວສຳເລັດ", "online", "ເຊື່ອມຕໍ່ສຳເລັດ");
 }
 
@@ -326,18 +454,18 @@ async function pushRowToGoogleSheet(rowData) {
   const sheetUrl = String(GOOGLE_SHEET_WEB_APP_URL || "").trim();
   if (!sheetUrl) return;
 
-  await fetch(sheetUrl, {
+  await fetchWithTimeout(sheetUrl, {
     method: "POST",
     mode: "no-cors",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(rowData)
-  });
+  }, FETCH_TIMEOUT_MS);
 }
 
 async function clearCloudDatabase() {
   const endpoint = normalizeFirebaseEndpoint(cloudSyncUrl);
   if (!endpoint) return;
-  const res = await fetch(endpoint, { method: "DELETE" });
+  const res = await fetchWithTimeout(endpoint, { method: "DELETE" }, FETCH_TIMEOUT_MS);
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
@@ -988,19 +1116,19 @@ function getFormValues() {
 }
 
 function resetForm(nextCodeForNewRow) {
-  document.getElementById("examDate").value = "";
+  document.getElementById("examDate").value = DEFAULT_EXAM_DATE;
   document.getElementById("studentCode").value = nextCodeForNewRow || "";
   document.getElementById("laoName").value = "";
   document.getElementById("enName").value = "";
   document.getElementById("birthDate").value = "";
-  document.getElementById("birthVillage").value = "";
-  document.getElementById("district").value = "";
-  document.getElementById("province").value = "";
+  document.getElementById("birthVillage").value = DEFAULT_BIRTH_VILLAGE;
+  document.getElementById("district").value = DEFAULT_DISTRICT;
+  document.getElementById("province").value = DEFAULT_PROVINCE;
   document.getElementById("nationality").value = DEFAULT_NATIONALITY;
-  document.getElementById("occupation").value = "";
-  document.getElementById("batchSet").value = "";
+  document.getElementById("occupation").value = DEFAULT_OCCUPATION;
+  document.getElementById("batchSet").value = DEFAULT_BATCH_SET;
   document.getElementById("phone").value = "";
-  document.getElementById("licenseType").value = "";
+  document.getElementById("licenseType").value = DEFAULT_LICENSE_TYPE;
   document.getElementById("schoolName").value = DEFAULT_SCHOOL_NAME;
   document.getElementById("otherInfo").value = DEFAULT_OTHER_INFO;
   lastResultTimeByInput = {};
@@ -1026,9 +1154,11 @@ async function addRow() {
     return;
   }
 
-  // หากเชื่อมต่อ Cloud อยู่ ให้ดึงข้อมูลล่าสุดก่อนบันทึกเพื่อเช็กว่าอาจารย์ท่านอื่นเพิ่งใช้รหัสนี้ไปหรือไม่
-  if (cloudSyncUrl) {
-    await pullRowsFromCloud(false);
+  // หากเชื่อมต่อ Cloud อยู่ ให้ดึงข้อมูลล่าสุดก่อนบันทึกเพื่อเช็กว่าอาจารย์ท่านอื่นเพิ่งใช้รหัสนี้ไปหรือไม่ (แต่ไม่ให้ค้างหากเชื่อมต่อไม่ได้)
+  if (cloudSyncUrl && connectionState !== "offline") {
+    try {
+      await pullRowsFromCloud(false);
+    } catch (_) {}
   }
 
   if (data.studentCode && isDuplicateStudentCode(data.studentCode)) {
@@ -1043,7 +1173,9 @@ async function addRow() {
 
   rows.push(data);
   rows = sortRowsByStudentCode(rows);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+  } catch (_) {}
   renderTable();
 
   if (cloudSyncUrl) {
@@ -1051,6 +1183,7 @@ async function addRow() {
       await pushRowToCloud(data);
     } catch (err) {
       connectionState = "offline";
+      scheduleSyncInterval(OFFLINE_RETRY_INTERVAL_MS);
       updateSyncStatusLabel(`ບັນທຶກໃນເຄື່ອງແລ້ວ (ອອນລາຍຂັດຂ້ອງ: ${err.message})`, "offline", "ເຊື່ອມຕໍ່ບໍ່ໄດ້");
     }
   }
@@ -1337,17 +1470,20 @@ function downloadCSV() {
 async function clearAll() {
   if (!confirm("ต้องการลบข้อมูลที่บันทึกไว้ทั้งหมด (รวมถึงข้อมูลออนไลน์ที่ซิงก์อยู่) ใช่ไหมครับ?")) return;
   rows = [];
-  localStorage.removeItem(STORAGE_KEY);
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (_) {}
   if (cloudSyncUrl) {
     try {
       await clearCloudDatabase();
     } catch (_) {
       connectionState = "offline";
+      scheduleSyncInterval(OFFLINE_RETRY_INTERVAL_MS);
     }
   }
   renderTable();
   initStudentCodeField(true);
-  initFixedFields();
+  initFixedFields(true);
 }
 
 function escapeHtml(str) {
@@ -1400,43 +1536,45 @@ function escapeHtml(str) {
     return rest.length > 0 ? `${base}/${rest.join("/")}` : base;
   };
 
-  function bindFastDateInputById(id) {
+  function bindFastDateInputById(id, allowLiveInputFormat = true) {
     const el = document.getElementById(id);
     if (!el || el.dataset.fastDateBound === "1") return;
     el.dataset.fastDateBound = "1";
 
-    el.addEventListener("input", () => {
-      const val = el.value;
-      const digits = val.replace(/\D/g, "");
-      if (!/[\/\-]/.test(val) && digits.length === 8) {
-        el.value = formatDateWithSlash(digits);
-        return;
-      }
-      const parts = val.split("/");
-      if (parts.length >= 2) {
-        const d = parts[0].trim() ? pad2(parts[0]) : "";
-        const m = parts[1].trim() ? pad2(parts[1]) : "";
-        const y = parts.slice(2).join("/").replace(/[^\d]/g, "").slice(0, 4);
-        let nextVal = d;
-        if (parts.length === 2) {
-          nextVal = `${d}/${m}`;
-        } else if (parts.length >= 3) {
-          nextVal = y ? `${d}/${m}/${y}` : `${d}/${m}/`;
+    if (allowLiveInputFormat) {
+      el.addEventListener("input", () => {
+        const val = el.value;
+        const digits = val.replace(/\D/g, "");
+        if (!/[\/\-]/.test(val) && digits.length === 8) {
+          el.value = formatDateWithSlash(digits);
+          return;
         }
-        if (nextVal && nextVal !== val) {
-          el.value = nextVal;
+        const parts = val.split("/");
+        if (parts.length >= 2) {
+          const d = parts[0].trim() ? pad2(parts[0]) : "";
+          const m = parts[1].trim() ? pad2(parts[1]) : "";
+          const y = parts.slice(2).join("/").replace(/[^\d]/g, "").slice(0, 4);
+          let nextVal = d;
+          if (parts.length === 2) {
+            nextVal = `${d}/${m}`;
+          } else if (parts.length >= 3) {
+            nextVal = y ? `${d}/${m}/${y}` : `${d}/${m}/`;
+          }
+          if (nextVal && nextVal !== val) {
+            el.value = nextVal;
+          }
         }
-      }
-    });
+      });
 
-    el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        const formatted = formatDateWithSlash(el.value);
-        if (formatted) {
-          el.value = formatted;
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          const formatted = formatDateWithSlash(el.value);
+          if (formatted) {
+            el.value = formatted;
+          }
         }
-      }
-    });
+      });
+    }
 
     el.addEventListener("blur", () => {
       if (el.value.trim()) {
@@ -1446,8 +1584,8 @@ function escapeHtml(str) {
   }
 
   function initAllFastDates() {
-    bindFastDateInputById("examDate");
-    bindFastDateInputById("birthDate");
+    bindFastDateInputById("examDate", true);
+    bindFastDateInputById("birthDate", false);
   }
 
   initAllFastDates();
