@@ -90,6 +90,7 @@ bindEditNameModalEvents();
 initCloudSyncUI();
 initStudentCodeField(true);
 initFixedFields(true);
+rows = sortRowsLatestFirst(rows);
 renderTable();
 startCloudSyncLoop();
 
@@ -305,6 +306,7 @@ function manualRefreshFromCloud() {
   initFixedFields(false);
   if (!cloudSyncUrl) {
     initStudentCodeField(true);
+    rows = sortRowsLatestFirst(rows);
     renderTable();
     updateSyncStatusLabel("ອັບເດດແລ້ວ", "connecting", "ໂໝດໃນເຄື່ອງ");
     return;
@@ -381,6 +383,28 @@ function sortRowsByStudentCode(list) {
   });
 }
 
+// จัดเรียงให้รายชื่อที่บันทึกล่าสุดอยู่บนสุดเสมอ
+function sortRowsLatestFirst(list) {
+  const indexed = (list || []).map((item, origPos) => {
+    const ts = Number(item && item.createdAt) || 0;
+    const codeParts = parseStudentCodeParts(item && item.studentCode);
+    const codeNum = codeParts ? codeParts.num : 0;
+    return { item, origPos, ts, codeNum };
+  });
+
+  indexed.sort((a, b) => {
+    if (a.ts !== b.ts) {
+      return b.ts - a.ts;
+    }
+    if (a.codeNum !== b.codeNum) {
+      return b.codeNum - a.codeNum;
+    }
+    return a.origPos - b.origPos;
+  });
+
+  return indexed.map((entry) => entry.item);
+}
+
 async function pullRowsFromCloud(forceUpdateInput = false) {
   const endpoint = normalizeFirebaseEndpoint(cloudSyncUrl);
   if (!endpoint) return;
@@ -400,7 +424,7 @@ async function pullRowsFromCloud(forceUpdateInput = false) {
     const res = await fetchWithTimeout(`${endpoint}?t=${Date.now()}`, { cache: "no-store" }, FETCH_TIMEOUT_MS);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    const remoteRows = sortRowsByStudentCode(normalizeCloudRowsPayload(data));
+    const remoteRows = sortRowsLatestFirst(normalizeCloudRowsPayload(data));
 
     const prevJson = JSON.stringify(rows);
     const nextJson = JSON.stringify(remoteRows);
@@ -1231,13 +1255,25 @@ function bindEditNameModalEvents() {
   const birthInp = document.getElementById("editBirthDateInput");
 
   if (laoInp) {
-    laoInp.addEventListener("input", () => {
-      const formatted = formatLaoNameSpacing(laoInp.value);
+    laoInp.addEventListener("input", (e) => {
+      if (e && e.isComposing) return;
+      const formatted = formatLaoNameSpacingWhileTyping(laoInp.value);
       if (formatted !== laoInp.value) {
         laoInp.value = formatted;
       }
       if (!editEnNameManualOverride && enInp) {
-        enInp.value = buildOfficialEnglishNameFromLao(laoInp.value);
+        try {
+          enInp.value = buildOfficialEnglishNameFromLao(laoInp.value);
+        } catch (_) {}
+      }
+    });
+
+    laoInp.addEventListener("blur", () => {
+      laoInp.value = formatLaoNameSpacing(laoInp.value);
+      if (!editEnNameManualOverride && enInp) {
+        try {
+          enInp.value = buildOfficialEnglishNameFromLao(laoInp.value);
+        } catch (_) {}
       }
     });
   }
@@ -1324,6 +1360,7 @@ async function saveEditedNameRow() {
   const oldRow = { ...rows[editingRowIndex] };
   const updatedRow = {
     ...oldRow,
+    createdAt: Number(oldRow.createdAt) || Date.now(),
     examDate: nextExamDate,
     studentCode: nextStudentCode,
     laoName: nextLaoName,
@@ -1342,7 +1379,7 @@ async function saveEditedNameRow() {
   };
 
   rows[editingRowIndex] = updatedRow;
-  rows = sortRowsByStudentCode(rows);
+  rows = sortRowsLatestFirst(rows);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
   } catch (_) {}
@@ -1479,39 +1516,42 @@ function formatDateWithSlash(text) {
   return rest.length > 0 ? `${base}/${rest.join("/")}` : base;
 }
 
-function formatLaoNameSpacing(text) {
-  let s = String(text || "").replace(/\s+/g, " ").trim();
+function formatLaoNameSpacingWhileTyping(text) {
+  let s = String(text || "").replace(/\s+/g, " ");
   if (!s) return "";
 
   s = s.replace(/^(ท้าว|นาง|ທ້າວ|ນາງ)(?=\S)/g, "$1 ");
   s = s.replace(/^(ທ\.|ນ\.)(?=\S)/g, "$1 ");
   s = s.replace(/(\s|^)(ท้าว|นาง|ທ້າວ|ນາງ)(?=[^\s])/g, "$1$2 ");
 
-  return s.replace(/\s+/g, " ").trim();
+  return s.replace(/\s+/g, " ");
+}
+
+function formatLaoNameSpacing(text) {
+  return formatLaoNameSpacingWhileTyping(text).trim();
 }
 
 function bindLaoNameAutoSpacing() {
   const laoEl = document.getElementById("laoName");
   if (!laoEl) return;
 
-  laoEl.addEventListener("input", () => {
-    const start = laoEl.selectionStart;
+  laoEl.addEventListener("input", (e) => {
+    if (e && e.isComposing) return;
     const before = laoEl.value;
-    const formatted = formatLaoNameSpacing(before);
+    const formatted = formatLaoNameSpacingWhileTyping(before);
     if (formatted !== before) {
       laoEl.value = formatted;
-      if (typeof start === "number") {
-        const diff = formatted.length - before.length;
-        const nextPos = Math.max(0, start + diff);
-        laoEl.setSelectionRange(nextPos, nextPos);
-      }
     }
-    syncEnglishNameFromLaoInput(laoEl.value);
+    try {
+      syncEnglishNameFromLaoInput(laoEl.value);
+    } catch (_) {}
   });
 
   laoEl.addEventListener("blur", () => {
     laoEl.value = formatLaoNameSpacing(laoEl.value);
-    syncEnglishNameFromLaoInput(laoEl.value);
+    try {
+      syncEnglishNameFromLaoInput(laoEl.value);
+    } catch (_) {}
   });
 }
 
@@ -1707,6 +1747,7 @@ function startVoice(inputId, btnEl) {
 
 function getFormValues() {
   return {
+    createdAt: Date.now(),
     examDate: formatDateWithSlash(document.getElementById("examDate").value),
     studentCode: document.getElementById("studentCode").value.trim(),
     laoName: formatLaoNameSpacing(document.getElementById("laoName").value),
@@ -1780,8 +1821,9 @@ async function addRow() {
     return;
   }
 
-  rows.push(data);
-  rows = sortRowsByStudentCode(rows);
+  data.createdAt = Date.now();
+  rows.unshift(data);
+  rows = sortRowsLatestFirst(rows);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
   } catch (_) {}
@@ -2008,10 +2050,10 @@ function renderTable() {
     return;
   }
 
-  entries.forEach(({ row: r, idx }) => {
+  entries.forEach(({ row: r, idx }, displayNum) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${idx + 1}</td>
+      <td>${displayNum + 1}</td>
       <td>
         <button type="button" class="copy-btn" onclick="copyRowForAutoFill(${idx}, this)">📋 ສົ່ງໄປກອກ</button>
         <button type="button" class="row-print-btn" onclick="openPrintPage(${idx})">🖨️ Print</button>
