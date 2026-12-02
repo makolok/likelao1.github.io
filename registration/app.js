@@ -68,6 +68,8 @@ let lastResultTimeByInput = {};
 let isNewSessionByInput = {};
 
 let tableSearchKeyword = "";
+let editingRowIndex = null;
+let editEnNameManualOverride = false;
 
 function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   if (typeof AbortController === "undefined") {
@@ -84,6 +86,7 @@ function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
 populateBirthVillageOptions();
 populateBatchSetOptions();
 bindLaoNameAutoSpacing();
+bindEditNameModalEvents();
 initCloudSyncUI();
 initStudentCodeField(true);
 initFixedFields(true);
@@ -109,35 +112,41 @@ function openPrintPage(selectedIndex = null) {
   window.location.href = targetUrl;
 }
 
-// สร้างตัวเลือกดรอปดาวน์ ເກີດຢູ່ ບ້ານ อัตโนมัติ (หากยังไม่มีใน HTML)
+// สร้างตัวเลือกดรอปดาวน์ ເກີດຢູ່ ບ້ານ อัตโนมัติ (ทั้งฟอร์มหลักและหน้าต่างแก้ไข)
 function populateBirthVillageOptions() {
-  const selectEl = document.getElementById("birthVillage");
-  if (!selectEl || selectEl.tagName !== "SELECT") return;
+  const selectIds = ["birthVillage", "editBirthVillageInput"];
+  for (const id of selectIds) {
+    const selectEl = document.getElementById(id);
+    if (!selectEl || selectEl.tagName !== "SELECT") continue;
 
-  const existingValues = new Set(Array.from(selectEl.options).map((opt) => opt.value));
-  for (const village of DEFAULT_BIRTH_VILLAGE_OPTIONS) {
-    if (!existingValues.has(village)) {
-      const opt = document.createElement("option");
-      opt.value = village;
-      opt.textContent = village;
-      selectEl.appendChild(opt);
+    const existingValues = new Set(Array.from(selectEl.options).map((opt) => opt.value));
+    for (const village of DEFAULT_BIRTH_VILLAGE_OPTIONS) {
+      if (!existingValues.has(village)) {
+        const opt = document.createElement("option");
+        opt.value = village;
+        opt.textContent = village;
+        selectEl.appendChild(opt);
+      }
     }
   }
 }
 
-// สร้างตัวเลือกดรอปดาวน์ ຊຸດ ตั้งแต่ 14 ถึง 30 อัตโนมัติ (หากยังไม่มีใน HTML)
+// สร้างตัวเลือกดรอปดาวน์ ຊຸດ ตั้งแต่ 14 ถึง 30 อัตโนมัติ (ทั้งฟอร์มหลักและหน้าต่างแก้ไข)
 function populateBatchSetOptions() {
-  const selectEl = document.getElementById("batchSet");
-  if (!selectEl) return;
+  const selectIds = ["batchSet", "editBatchSetInput"];
+  for (const id of selectIds) {
+    const selectEl = document.getElementById(id);
+    if (!selectEl) continue;
 
-  const existingValues = new Set(Array.from(selectEl.options).map((opt) => opt.value));
-  for (let n = BATCH_SET_MIN; n <= BATCH_SET_MAX; n++) {
-    const val = String(n);
-    if (!existingValues.has(val)) {
-      const opt = document.createElement("option");
-      opt.value = val;
-      opt.textContent = val;
-      selectEl.appendChild(opt);
+    const existingValues = new Set(Array.from(selectEl.options).map((opt) => opt.value));
+    for (let n = BATCH_SET_MIN; n <= BATCH_SET_MAX; n++) {
+      const val = String(n);
+      if (!existingValues.has(val)) {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = val;
+        selectEl.appendChild(opt);
+      }
     }
   }
 }
@@ -194,6 +203,14 @@ function normalizeFirebaseEndpoint(rawUrl) {
   if (!clean) return "";
   if (clean.endsWith(".json")) return clean;
   return `${clean}/driving_exam_students.json`;
+}
+
+function buildFirebaseRowItemEndpoint(rowData, fallbackIndex = 0) {
+  const endpoint = normalizeFirebaseEndpoint(cloudSyncUrl);
+  if (!endpoint) return "";
+  const baseUrl = endpoint.replace(/\.json$/, "");
+  const safeKey = normalizeCodeKey(rowData && rowData.studentCode).replace(/[^A-Z0-9_-]/g, "") || `ROW_${fallbackIndex}_${Date.now()}`;
+  return `${baseUrl}/${safeKey}.json`;
 }
 
 function initCloudSyncUI() {
@@ -292,7 +309,6 @@ function manualRefreshFromCloud() {
     updateSyncStatusLabel("ອັບເດດແລ້ວ", "connecting", "ໂໝດໃນເຄື່ອງ");
     return;
   }
-  // ปลดล็อกสถานะค้างหากรอบก่อนหน้าค้าง
   if (isSyncBusy && Date.now() - syncStartedAt > FETCH_TIMEOUT_MS + 1500) {
     isSyncBusy = false;
   }
@@ -314,7 +330,6 @@ function startCloudSyncLoop() {
     pullRowsFromCloud(true);
   }
 
-  // ตัวเฝ้าระวังไม่ให้ลูป sync หยุดทำงานหรือค้าง isSyncBusy ตลอดกาล
   watchdogTimerId = setInterval(() => {
     if (isSyncBusy && Date.now() - syncStartedAt > FETCH_TIMEOUT_MS + 2000) {
       isSyncBusy = false;
@@ -428,12 +443,8 @@ async function pullRowsFromCloud(forceUpdateInput = false) {
 }
 
 async function pushRowToCloud(rowData) {
-  const endpoint = normalizeFirebaseEndpoint(cloudSyncUrl);
-  if (!endpoint) return;
-
-  const baseUrl = endpoint.replace(/\.json$/, "");
-  const safeKey = normalizeCodeKey(rowData.studentCode).replace(/[^A-Z0-9_-]/g, "") || `ROW_${Date.now()}`;
-  const itemEndpoint = `${baseUrl}/${safeKey}.json`;
+  const itemEndpoint = buildFirebaseRowItemEndpoint(rowData);
+  if (!itemEndpoint) return;
 
   const res = await fetchWithTimeout(itemEndpoint, {
     method: "PUT",
@@ -449,7 +460,48 @@ async function pushRowToCloud(rowData) {
   updateSyncStatusLabel("ບັນທຶກຂຶ້ນຄລາວສຳເລັດ", "online", "ເຊື່ອມຕໍ່ສຳເລັດ");
 }
 
-// ส่งข้อมูลนักเรียนไปเก็บใน Google Sheets ผ่าน Google Apps Script Web App
+async function deleteRowFromCloud(rowData, fallbackIndex = 0) {
+  const endpoint = normalizeFirebaseEndpoint(cloudSyncUrl);
+  if (!endpoint) return;
+
+  const baseUrl = endpoint.replace(/\.json$/, "");
+  const codeKey = normalizeCodeKey(rowData && rowData.studentCode).replace(/[^A-Z0-9_-]/g, "");
+
+  if (codeKey) {
+    const itemEndpoint = `${baseUrl}/${codeKey}.json`;
+    const res = await fetchWithTimeout(itemEndpoint, { method: "DELETE" }, FETCH_TIMEOUT_MS);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+  }
+
+  try {
+    const listRes = await fetchWithTimeout(`${endpoint}?t=${Date.now()}`, { cache: "no-store" }, FETCH_TIMEOUT_MS);
+    if (listRes.ok) {
+      const payload = await listRes.json();
+      if (payload && typeof payload === "object") {
+        const entries = Array.isArray(payload) ? payload.entries() : Object.entries(payload);
+        for (const [k, v] of entries) {
+          if (!v || typeof v !== "object") continue;
+          const sameCode = codeKey && normalizeCodeKey(v.studentCode).replace(/[^A-Z0-9_-]/g, "") === codeKey;
+          const samePerson =
+            String(v.laoName || "").trim() === String(rowData.laoName || "").trim() &&
+            String(v.phone || "").trim() === String(rowData.phone || "").trim() &&
+            String(v.studentCode || "").trim() === String(rowData.studentCode || "").trim();
+          if (sameCode || samePerson) {
+            await fetchWithTimeout(`${baseUrl}/${encodeURIComponent(String(k))}.json`, { method: "DELETE" }, FETCH_TIMEOUT_MS);
+          }
+        }
+      }
+    }
+  } catch (_) {}
+
+  lastSyncedAtText = formatCurrentClockTime();
+  connectionState = "online";
+  scheduleSyncInterval(SYNC_INTERVAL_MS);
+  updateSyncStatusLabel("ລົບລາຍການອອນລາຍແລ້ວ", "online", "ເຊື່ອມຕໍ່ສຳເລັດ");
+}
+
 async function pushRowToGoogleSheet(rowData) {
   const sheetUrl = String(GOOGLE_SHEET_WEB_APP_URL || "").trim();
   if (!sheetUrl) return;
@@ -478,13 +530,12 @@ function normalizeCodeKey(codeStr) {
   return String(codeStr || "").trim().toUpperCase();
 }
 
-function isDuplicateStudentCode(codeStr) {
+function isDuplicateStudentCode(codeStr, ignoreIndex = null) {
   const target = normalizeCodeKey(codeStr);
   if (!target) return false;
-  return rows.some((r) => normalizeCodeKey(r.studentCode) === target);
+  return rows.some((r, idx) => idx !== ignoreIndex && normalizeCodeKey(r.studentCode) === target);
 }
 
-// แยกส่วนประกอบของรหัส เช่น S500 -> { prefix: "S", num: 500, padLength: 3, suffix: "" }
 function parseStudentCodeParts(codeStr) {
   const raw = String(codeStr || "").trim();
   const match = raw.match(/^(.*?)(\d+)([^\d]*)$/);
@@ -503,7 +554,6 @@ function formatCodeWithParts(parts, numValue) {
   return `${parts.prefix}${numText}${parts.suffix}`;
 }
 
-// หารหัสที่มากที่สุดจากทุกรายการในระบบ (เช่น มี S500, S501, S502 -> จะได้ S503 ทันที)
 function computeNextGlobalStudentCode(baseCodeStr = DEFAULT_INITIAL_STUDENT_CODE) {
   const defaultParts = parseStudentCodeParts(baseCodeStr || DEFAULT_INITIAL_STUDENT_CODE);
   if (!defaultParts) return DEFAULT_INITIAL_STUDENT_CODE;
@@ -536,7 +586,6 @@ function computeNextGlobalStudentCode(baseCodeStr = DEFAULT_INITIAL_STUDENT_CODE
   return formatCodeWithParts(activeParts, maxNum + 1);
 }
 
-// ค้นหารหัสที่ยังไม่มีในระบบ โดยเริ่มบวกจากรหัสอ้างอิงขึ้นไปทีละขั้นจนกว่าจะเจอเลขที่ว่าง
 function findNextAvailableStudentCode(baseCodeStr) {
   const globalNext = computeNextGlobalStudentCode(baseCodeStr);
   const parts = parseStudentCodeParts(baseCodeStr || DEFAULT_INITIAL_STUDENT_CODE);
@@ -555,7 +604,6 @@ function findNextAvailableStudentCode(baseCodeStr) {
   return globalNext;
 }
 
-// ตั้งค่ารหัสเริ่มต้นอัตโนมัติในช่อง ລະຫັດນັກຮຽນ โดยอิงจากรหัสล่าสุดที่ว่างจริง
 function initStudentCodeField(forceOverwrite = false) {
   const inputEl = document.getElementById("studentCode");
   if (!inputEl) return;
@@ -580,14 +628,26 @@ function stopVoice() {
   activeInputId = null;
 }
 
-// พจนานุกรมคำ/พยางค์ภาษาลาว -> อังกฤษคาราโอเกะ (เพิ่มคำที่เจอบ่อยได้ตรงนี้)
+// =========================================================================
+// ระบบถอดชื่อภาษาลาวเป็นภาษาอังกฤษแบบทางการ / พาสปอร์ต (Official / Passport)
+// =========================================================================
+
 const LAO_KARAOKE_DICT = {
-  "ສົມ": "SOM",
-  "ໃຈ": "JAI",
-  "ໄຊ": "XAI",
+  "ໄລດີ": "LAIDI",
+  "ໄລ": "LAI",
+  "ດີ": "DI",
+  "ແດນ": "DAEN",
+  "ຊຳ": "XAM",
+  "ເໜືອ": "NEUA",
+  "ເຫນືອ": "NEUA",
+  "ໃຕ້": "TAI",
+  "ຕາເວັນອອກ": "TAVAN AOK",
+  "ຕາເວັນຕົກ": "TAVAN TOK",
+  "ກາງ": "KANG",
   "ບຸນ": "BOUN",
   "ທັນ": "THAN",
   "ທະວີ": "THAVY",
+  "ທະ": "THA",
   "ວີ": "VI",
   "ຄຳ": "KHAM",
   "ພອນ": "PHON",
@@ -595,16 +655,215 @@ const LAO_KARAOKE_DICT = {
   "ສຸກ": "SOUK",
   "ສີ": "SY",
   "ວົງ": "VONG",
+  "ໄຊ": "XAI",
+  "ໄຊຍະ": "XAYA",
   "ໄຊຍະວົງ": "XAYAVONG",
+  "ພົມ": "PHOM",
+  "ພົມມະ": "PHOMMA",
   "ພົມມະຫາ": "PHOMMAHA",
+  "ມະຫາ": "MAHA",
   "ຈັນ": "CHAN",
-  "ທະ": "THA",
+  "ຈັນທະ": "CHANTHA",
   "ກຸນ": "KOUN",
-  "ລາວ": "LAO"
+  "ສົມ": "SOM",
+  "ໃຈ": "JAI",
+  "ລາວ": "LAO",
+  "ສີຫາ": "SIHA",
+  "ສີວິ": "SIVI",
+  "ສີບຸນ": "SIBOUN",
+  "ສີສົມ": "SISOM",
+  "ສີປະເສີດ": "SIPRASEUTH",
+  "ປະເສີດ": "PRASEUTH",
+  "ສົມບູນ": "SOMBOUN",
+  "ສົມພອນ": "SOMPHON",
+  "ສົມໃຈ": "SOMJAI",
+  "ສົມສັກ": "SOMSAK",
+  "ສົມດີ": "SOMDI",
+  "ສົມຈິດ": "SOMCHIT",
+  "ສົມຊາຍ": "SOMXAI",
+  "ສົມນຶກ": "SOMNEUK",
+  "ສົມຫວັງ": "SOMVANG",
+  "ສຸວັນ": "SOUVAN",
+  "ສຸວັນນີ": "SOUVANNY",
+  "ສຸກສະຫວັນ": "SOUK SAVAN",
+  "ສະຫວັນ": "SAVAN",
+  "ສຸລິ": "SOULI",
+  "ສຸລິຍາ": "SOULIYA",
+  "ສຸພາ": "SOUPHA",
+  "ສຸພາພອນ": "SOUPHAPHON",
+  "ສຸດາ": "SOUDA",
+  "ສຸດາລັດ": "SOUDALAT",
+  "ສຸດາວອນ": "SOUDAVON",
+  "ສຸທິດາ": "SOUTHIDA",
+  "ສຸມາລີ": "SOUMALY",
+  "ສຸກັນຍາ": "SOUKANYA",
+  "ສຸຂະ": "SOUKHA",
+  "ແສງ": "SAENG",
+  "ແສງດາວ": "SAENGDAO",
+  "ແສງຈັນ": "SAENGCHAN",
+  "ແສງທອງ": "SAENGTHONG",
+  "ແສງເພັດ": "SAENGPHET",
+  "ແສງມະນີ": "SAENGMANY",
+  "ແສງອາລຸນ": "SAENG AROUN",
+  "ອາລຸນ": "AROUN",
+  "ດາວ": "DAO",
+  "ດາວອນ": "DAVON",
+  "ດາວວີ": "DAVY",
+  "ດາວພອນ": "DAOPHON",
+  "ດາວເຮືອງ": "DAOHEUANG",
+  "ເຮືອງ": "HEUANG",
+  "ທອງ": "THONG",
+  "ທອງດີ": "THONGDI",
+  "ທອງຄຳ": "THONGKHAM",
+  "ທອງພັນ": "THONGPHAN",
+  "ທອງສຸກ": "THONGSOUK",
+  "ທອງໃສ": "THONGXAI",
+  "ທອງລີ": "THONGLY",
+  "ທອງວັນ": "THONGVAN",
+  "ທອງຫລໍ່": "THONGLOR",
+  "ທອງຫຼໍ່": "THONGLOR",
+  "ພັນ": "PHAN",
+  "ພັນທະ": "PHANTHA",
+  "ພັນດາ": "PHANDA",
+  "ພັນສີ": "PHANSY",
+  "ພູ": "PHOU",
+  "ພູທອງ": "PHOUTHONG",
+  "ພູມີ": "PHOUMY",
+  "ພູວົງ": "PHOUVONG",
+  "ພູເງິນ": "PHOUNGEUN",
+  "ເງິນ": "NGEUN",
+  "ຄຳພັນ": "KHAMPHAN",
+  "ຄຳພອນ": "KHAMPHON",
+  "ຄຳດີ": "KHAMDI",
+  "ຄຳແພງ": "KHAMPHAENG",
+  "ແພງ": "PHAENG",
+  "ຄຳຫຼ້າ": "KHAMLA",
+  "ຄຳຫລ້າ": "KHAMLA",
+  "ຄຳໃສ": "KHAMXAI",
+  "ຄຳສຸກ": "KHAMSOUK",
+  "ຄຳເພັດ": "KHAMPET",
+  "ເພັດ": "PHET",
+  "ເພັດສະໝອນ": "PHETSAMON",
+  "ເພັດດາວອນ": "PHETDAVON",
+  "ມະນີ": "MANY",
+  "ມະນີວັນ": "MANIVAN",
+  "ມະນີຈັນ": "MANICHAN",
+  "ມະນີລັດ": "MANILAT",
+  "ມະນີສອນ": "MANISON",
+  "ວັນ": "VAN",
+  "ວັນນາ": "VANNA",
+  "ວັນນີ": "VANNY",
+  "ວັນໄຊ": "VANXAI",
+  "ວັນເພັງ": "VANPHENG",
+  "ວັນທອງ": "VANTHONG",
+  "ວັນດີ": "VANDI",
+  "ລັດ": "LAT",
+  "ລັດດາ": "LADDA",
+  "ລັດດາວັນ": "LADDAVAN",
+  "ລັດສະໝີ": "LATSAMY",
+  "ວິໄລ": "VILAI",
+  "ວິໄລພອນ": "VILAIPHON",
+  "ວິໄລວັນ": "VILAIVAN",
+  "ວິໄລສັກ": "VILAISAK",
+  "ວິໄລລັກ": "VILAILAK",
+  "ວິທູນ": "VITHOUN",
+  "ວິທະຍາ": "VITHAYA",
+  "ວິລະ": "VILA",
+  "ວິລະພົງ": "VILAPHONG",
+  "ພົງ": "PHONG",
+  "ພົງສະຫວັດ": "PHONGSAVAT",
+  "ພົງສັກ": "PHONGSAK",
+  "ພົງສິນ": "PHONGSIN",
+  "ນິດ": "NIT",
+  "ນິດາ": "NIDA",
+  "ນິດສອນ": "NITSON",
+  "ນົກ": "NOK",
+  "ນົກແກ້ວ": "NOKKEO",
+  "ນາງ": "NANG",
+  "ນ້ອຍ": "NOI",
+  "ໃຫຍ່": "YAI",
+  "ຫລວງ": "LOUANG",
+  "ຫຼວງ": "LOUANG",
+  "ເມືອງ": "MEUANG",
+  "ບ້ານ": "BAN",
+  "ນາ": "NA",
+  "ຫນອງ": "NONG",
+  "ໜອງ": "NONG",
+  "ດອນ": "DON",
+  "ປາກ": "PAK",
+  "ຫ້ວຍ": "HOUAI",
+  "ແກ້ງ": "KAENG",
+  "ໂພນ": "PHON",
+  "ສີມື": "SIMEU",
+  "ສີສະຫວາດ": "SISAVAT",
+  "ສິງ": "SING",
+  "ສິງທອງ": "SINGTHONG",
+  "ສິງຄຳ": "SINGKHAM",
+  "ສິງສະຫວັນ": "SINGSAVAN",
+  "ອຸດົມ": "OUDOM",
+  "ອຸດົມສັກ": "OUDOMSAK",
+  "ອຸດົມໄຊ": "OUDOMXAI",
+  "ໄຊສົມບູນ": "XAISOMBOUN",
+  "ໄຊສະຫວາດ": "XAISAVAT",
+  "ໄຊຍະສິດ": "XAYASIT",
+  "ໄຊຍະເດດ": "XAYADET",
+  "ໄຊຍະພອນ": "XAYAPHON",
+  "ໄຊຍະລັດ": "XAYALAT",
+  "ອິນ": "IN",
+  "ອິນທາ": "INTHA",
+  "ອິນທະວົງ": "INTHAVONG",
+  "ອິນປັນ": "INPAN",
+  "ອິນສີ": "INSY",
+  "ຈັນທະລີ": "CHANTHALY",
+  "ຈັນທະວົງ": "CHANTHAVONG",
+  "ຈັນທະພອນ": "CHANTHAPHON",
+  "ຈັນສຸກ": "CHANSOUK",
+  "ຈັນດີ": "CHANDI",
+  "ບຸນມີ": "BOUNMY",
+  "ບຸນທຳ": "BOUNTHAM",
+  "ບຸນມາ": "BOUNMA",
+  "ບຸນຍົງ": "BOUNYONG",
+  "ບຸນສົມ": "BOUNSOM",
+  "ບຸນສີ": "BOUNSY",
+  "ບຸນເຮືອງ": "BOUNHEUANG",
+  "ບຸນແຝງ": "BOUNPHAENG",
+  "ບຸນລ້ຽງ": "BOUNLIANG",
+  "ບຸນຊູ": "BOUNSOU",
+  "ບຸນຈັນ": "BOUNCHAN",
+  "ບຸນເພັງ": "BOUNPHENG",
+  "ບຸນກອງ": "BOUNKONG",
+  "ກອງ": "KONG",
+  "ກອງສີ": "KONGSY",
+  "ກອງແກ້ວ": "KONGKEO",
+  "ກອງມະນີ": "KONGMANY",
+  "ກອງໄຊ": "KONGXAI",
+  "ແກ້ວມະນີ": "KEOMANY",
+  "ແກ້ວວົງ": "KEOVONG",
+  "ແກ້ວປະເສີດ": "KEOPRASEUTH",
+  "ແກ້ວສຸພາ": "KEOSOUPHA",
+  "ແກ້ວອຸດົມ": "KEO OUDOM",
+  "ສຸກສາຄອນ": "SOUK SAKHON",
+  "ສາຄອນ": "SAKHON",
+  "ພົມມະຈັນ": "PHOMMACHAN",
+  "ພົມມະວົງ": "PHOMMAVONG",
+  "ພົມມະສອນ": "PHOMMASON",
+  "ພົມມະລັດ": "PHOMMALAT",
+  "ພົມມະໄຊ": "PHOMMAXAI",
+  "ພົມມະສຸກ": "PHOMMASOUK"
 };
 
-// ตารางแปลงตัวอักษรลาวเป็นคาราโอเกะแบบเบื้องต้น (เมื่อไม่อยู่ในพจนานุกรม)
-const LAO_TO_KARAOKE_MAP = {
+const LAO_ONSET_MAP = {
+  "ຫນ": "N",
+  "ໜ": "N",
+  "ຫມ": "M",
+  "ໝ": "M",
+  "ຫລ": "L",
+  "ຫຼ": "L",
+  "ຫວ": "V",
+  "ຫງ": "NG",
+  "ຫຍ": "NY",
+  "ຫນ່": "N",
+  "ໜ່": "N",
   "ກ": "K",
   "ຂ": "KH",
   "ຄ": "KH",
@@ -631,269 +890,212 @@ const LAO_TO_KARAOKE_MAP = {
   "ວ": "V",
   "ຫ": "H",
   "ອ": "",
-  "ຮ": "H",
-
-  // สระและวรรณยุกต์หลัก
-  "ະ": "A",
-  "າ": "A",
-  "ິ": "I",
-  "ີ": "I",
-  "ຶ": "UE",
-  "ື": "UE",
-  "ຸ": "OU",
-  "ູ": "OU",
-  "ເ": "E",
-  "ແ": "AE",
-  "ໂ": "O",
-  "ໄ": "AI",
-  "ໃ": "AI",
-  "ຳ": "AM",
-  "ົ": "O",
-  "ຽ": "IA",
-  "ັ": "A",
-  "່": "",
-  "້": "",
-  "໊": "",
-  "໋": "",
-  "໌": "",
-  "ໆ": ""
+  "ຮ": "H"
 };
 
-// แปลงคำอ่านตัวเลขลาว/ไทย/อังกฤษเป็นตัวเลข 0-9
-function wordsToNumberDigits(text) {
-  let s = String(text || "").trim().toLowerCase();
-  if (!s) return "";
+const LAO_CODA_MAP = {
+  "ກ": "K",
+  "ຂ": "K",
+  "ຄ": "K",
+  "ງ": "NG",
+  "ຈ": "T",
+  "ສ": "T",
+  "ຊ": "T",
+  "ດ": "T",
+  "ຕ": "T",
+  "ຖ": "T",
+  "ທ": "T",
+  "ນ": "N",
+  "ບ": "P",
+  "ປ": "P",
+  "ຜ": "P",
+  "ຝ": "P",
+  "ພ": "P",
+  "ຟ": "P",
+  "ມ": "M",
+  "ຢ": "I",
+  "ຍ": "I",
+  "ວ": "O"
+};
 
-  const thaiDigits = "๐๑๒๓๔๕๖๗๘๙";
-  s = s.replace(/[๐-๙]/g, (d) => String(thaiDigits.indexOf(d)));
+const LAO_LEADING_VOWELS = new Set(["ເ", "ແ", "ໂ", "ໄ", "ໃ"]);
+const LAO_TONE_MARKS = new Set(["່", "້", "໊", "໋"]);
+const LAO_DIACRITICS = new Set(["່", "້", "໊", "໋", "໌", "ໆ"]);
 
-  const replacements = [
-    [/ສອງພັນ/g, "2000 "],
-    [/ຫນຶ່ງພັນ/g, "1000 "],
-    [/หนึ่งพัน/g, "1000 "],
-    [/สองพัน/g, "2000 "],
-    [/ຊາວເອັດ|ຊາວໜຶ່ງ/g, "21 "],
-    [/ยี่สิบเอ็ด/g, "21 "],
-    [/ຊາວ/g, "20 "],
-    [/ยี่สิบ/g, "20 "],
-    [/ສາມສິບ/g, "30 "],
-    [/สามสิบ/g, "30 "],
-    [/ສິບເອັດ/g, "11 "],
-    [/สิบเอ็ด/g, "11 "],
-    [/ສິບສອງ/g, "12 "],
-    [/สิบสอง/g, "12 "],
-    [/ສິບ/g, "10 "],
-    [/สิบ/g, "10 "],
-    [/ຮ້ອຍ/g, "00 "],
-    [/ร้อย/g, "00 "],
-    [/ສູນ|ศูนย์|zero/g, "0 "],
-    [/ໜຶ່ງ|ຫນຶ່ງ|หนึ่ง|one/g, "1 "],
-    [/ສອງ|สอง|two/g, "2 "],
-    [/ສາມ|สาม|three/g, "3 "],
-    [/ສີ່|สี่|four/g, "4 "],
-    [/ຫ້າ|ห้า|five/g, "5 "],
-    [/ຫົກ|หก|six/g, "6 "],
-    [/ເຈັດ|เจ็ด|seven/g, "7 "],
-    [/ແປດ|แปด|eight/g, "8 "],
-    [/ເກົ້າ|เก้า|nine/g, "9 "]
-  ];
-
-  for (const [pattern, val] of replacements) {
-    s = s.replace(pattern, val);
-  }
-
-  return s;
+function isLaoConsonant(ch) {
+  return Boolean(ch && Object.prototype.hasOwnProperty.call(LAO_ONSET_MAP, ch));
 }
 
-// แยกกลุ่มตัวเลขจากข้อความ เพื่อจัดเป็นรูปแบบ วัน/เดือน/ปี (DD/MM/YYYY)
-function extractDateSegments(rawText) {
-  const converted = wordsToNumberDigits(rawText)
-    .replace(/[\/\-.,\\]+/g, " ")
-    .replace(/[^0-9\s]/g, " ")
+function cleanLaoWordForRomanization(rawWord) {
+  return String(rawWord || "")
+    .replace(/[^\u0E80-\u0EFFA-Za-z0-9.]/g, "")
     .trim();
+}
 
-  if (!converted) return [];
+function romanizeLaoWordOfficial(rawWord) {
+  const word = cleanLaoWordForRomanization(rawWord);
+  if (!word) return "";
 
-  const tokens = converted.split(/\s+/).filter(Boolean);
-  const segments = [];
+  if (/^(mr\.?|ms\.?)$/i.test(word)) {
+    return word.toUpperCase();
+  }
 
-  for (const tok of tokens) {
-    if (/^\d{8}$/.test(tok)) {
-      segments.push(tok.slice(0, 2), tok.slice(2, 4), tok.slice(4, 8));
-    } else if (/^\d{6}$/.test(tok)) {
-      segments.push(tok.slice(0, 2), tok.slice(2, 4), `20${tok.slice(4, 6)}`);
-    } else {
-      segments.push(tok);
+  if (LAO_KARAOKE_DICT[word]) {
+    return LAO_KARAOKE_DICT[word].toUpperCase();
+  }
+
+  let out = "";
+  let i = 0;
+
+  while (i < word.length) {
+    if (LAO_DIACRITICS.has(word[i])) {
+      i += 1;
+      continue;
     }
-  }
 
-  return segments;
-}
+    if (/[A-Za-z0-9.]/.test(word[i])) {
+      out += word[i].toUpperCase();
+      i += 1;
+      continue;
+    }
 
-function pad2(numStr) {
-  const clean = String(numStr || "").replace(/\D/g, "");
-  if (!clean) return "";
-  return clean.length === 1 ? `0${clean}` : clean.slice(0, 2);
-}
-
-function normalizeYear(yearStr) {
-  const clean = String(yearStr || "").replace(/\D/g, "");
-  if (!clean) return "";
-  if (clean.length === 2) {
-    const n = Number(clean);
-    return n >= 50 ? `25${clean}` : `20${clean}`;
-  }
-  return clean.slice(0, 4);
-}
-
-// จัดรูปแบบวันที่ให้มี / คั่นระหว่าง วัน/เดือน/ปี เช่น 12/11/2026
-function formatDateWithSlash(text) {
-  const segs = extractDateSegments(text);
-  if (segs.length === 0) {
-    return String(text || "").replace(/\s+/g, " ").trim();
-  }
-
-  if (segs.length === 1) {
-    return segs[0].length <= 2 ? pad2(segs[0]) : segs[0];
-  }
-
-  if (segs.length === 2) {
-    return `${pad2(segs[0])}/${pad2(segs[1])}`;
-  }
-
-  const day = pad2(segs[0]);
-  const month = pad2(segs[1]);
-  const year = normalizeYear(segs[2]);
-  const rest = segs.slice(3).map((x) => x.trim()).filter(Boolean);
-
-  const base = year ? `${day}/${month}/${year}` : `${day}/${month}`;
-  return rest.length > 0 ? `${base}/${rest.join("/")}` : base;
-}
-
-// จัดรูปแบบชื่อภาษาลาวให้เว้นวรรคสวย ไม่ซ้ำช่องว่าง และแยกคำนำหน้า (ท้าว/นาง/ທ້າວ/ນາງ) ออกจากชื่ออัตโนมัติ
-function formatLaoNameSpacing(text) {
-  let s = String(text || "").replace(/\s+/g, " ").trim();
-  if (!s) return "";
-
-  s = s.replace(/^(ท้าว|นาง|ທ້າວ|ນາງ)(?=\S)/g, "$1 ");
-  s = s.replace(/^(ທ\.|ນ\.)(?=\S)/g, "$1 ");
-  s = s.replace(/(\s|^)(ท้าว|นาง|ທ້າວ|ນາງ)(?=[^\s])/g, "$1$2 ");
-
-  return s.replace(/\s+/g, " ").trim();
-}
-
-function bindLaoNameAutoSpacing() {
-  const laoEl = document.getElementById("laoName");
-  if (!laoEl) return;
-
-  laoEl.addEventListener("input", () => {
-    const start = laoEl.selectionStart;
-    const before = laoEl.value;
-    const formatted = formatLaoNameSpacing(before);
-    if (formatted !== before) {
-      laoEl.value = formatted;
-      if (typeof start === "number") {
-        const diff = formatted.length - before.length;
-        const nextPos = Math.max(0, start + diff);
-        laoEl.setSelectionRange(nextPos, nextPos);
+    let dictMatch = null;
+    for (let len = Math.min(8, word.length - i); len >= 2; len--) {
+      const sub = word.slice(i, i + len);
+      if (LAO_KARAOKE_DICT[sub]) {
+        dictMatch = { val: LAO_KARAOKE_DICT[sub].toUpperCase(), step: len };
+        break;
       }
     }
-    syncEnglishNameFromLaoInput(laoEl.value);
-  });
+    if (dictMatch) {
+      out += dictMatch.val;
+      i += dictMatch.step;
+      continue;
+    }
 
-  laoEl.addEventListener("blur", () => {
-    laoEl.value = formatLaoNameSpacing(laoEl.value);
-    syncEnglishNameFromLaoInput(laoEl.value);
-  });
-}
+    let leadVowel = "";
+    let idx = i;
+    if (LAO_LEADING_VOWELS.has(word[idx])) {
+      leadVowel = word[idx];
+      idx += 1;
+    }
 
-// ตรวจจับคำนำหน้าเพศจากเสียงพูด (รองรับทั้งลาว/ไทย/อังกฤษ)
-function detectTitlePrefix(rawText) {
-  const s = String(rawText || "").trim().toLowerCase();
-  if (!s) return null;
+    let onsetConsonant = "";
+    let onsetRoman = "";
+    const twoChar = word.slice(idx, idx + 2);
+    if (twoChar === "ຫນ" || twoChar === "ໜ" || twoChar === "ຫມ" || twoChar === "ໝ" || twoChar === "ຫລ" || twoChar === "ຫຼ" || twoChar === "ຫວ") {
+      onsetConsonant = twoChar;
+      onsetRoman = LAO_ONSET_MAP[twoChar] || "";
+      idx += 2;
+    } else if (isLaoConsonant(word[idx])) {
+      onsetConsonant = word[idx];
+      onsetRoman = LAO_ONSET_MAP[onsetConsonant] || "";
+      idx += 1;
+    } else {
+      idx += 1;
+      continue;
+    }
 
-  const malePatterns = [
-    /^ท้าว\b/,
-    /^ผู้ชาย\b/,
-    /^มิสเตอร์\b/,
-    /^mr\.?\b/,
-    /ທ້າວ/i,
-    /ຜູ້ຊາຍ/i
-  ];
-  if (malePatterns.some((re) => re.test(s))) {
-    return "Mr.";
+    let midMarks = "";
+    while (idx < word.length && !isLaoConsonant(word[idx]) && !LAO_LEADING_VOWELS.has(word[idx])) {
+      const ch = word[idx];
+      if (!LAO_TONE_MARKS.has(ch) && ch !== "໌" && ch !== "ໆ") {
+        midMarks += ch;
+      }
+      idx += 1;
+    }
+
+    let codaRoman = "";
+    let hasExplicitVowel = Boolean(leadVowel) || /[າິີຶືຸູົຽັຳ]/.test(midMarks);
+
+    if (idx < word.length && isLaoConsonant(word[idx])) {
+      const candCoda = word[idx];
+      const nextAfterCand = word[idx + 1] || "";
+      const nextAfterTwo = word[idx + 2] || "";
+
+      const nextIsVowelOrLead = LAO_LEADING_VOWELS.has(nextAfterCand) || /[າິີຶືຸູົຽັຳ]/.test(nextAfterCand);
+      const candIsSemivowelCoda = (candCoda === "ວ" || candCoda === "ຍ" || candCoda === "ຢ") && (leadVowel === "ແ" || leadVowel === "ເ" || leadVowel === "ໂ" || /[າິີຶືຸູົຽັ]/.test(midMarks));
+
+      if (
+        Object.prototype.hasOwnProperty.call(LAO_CODA_MAP, candCoda) &&
+        (!nextIsVowelOrLead || candIsSemivowelCoda) &&
+        (nextAfterCand === "" || LAO_DIACRITICS.has(nextAfterCand) || isLaoConsonant(nextAfterCand) || isLaoConsonant(nextAfterTwo) || candIsSemivowelCoda)
+      ) {
+        codaRoman = LAO_CODA_MAP[candCoda];
+        idx += 1;
+        while (idx < word.length && LAO_DIACRITICS.has(word[idx])) {
+          idx += 1;
+        }
+      }
+    }
+
+    let vowelRoman = "";
+    if (leadVowel === "ໄ" || leadVowel === "ໃ") {
+      vowelRoman = "AI";
+    } else if (leadVowel === "ໂ") {
+      vowelRoman = "O";
+    } else if (leadVowel === "ແ") {
+      vowelRoman = "AE";
+    } else if (leadVowel === "ເ") {
+      if (midMarks.includes("ື") && midMarks.includes("ອ")) {
+        vowelRoman = "EUANG";
+      } else if (midMarks.includes("ື")) {
+        vowelRoman = "UE";
+      } else if (midMarks.includes("ົ")) {
+        vowelRoman = "OE";
+      } else if (midMarks.includes("ັ") && codaRoman === "N") {
+        vowelRoman = "EN";
+      } else if (midMarks.includes("ັ") && codaRoman === "K") {
+        vowelRoman = "ET";
+      } else {
+        vowelRoman = "E";
+      }
+    } else {
+      if (midMarks.includes("ຳ")) {
+        vowelRoman = "AM";
+      } else if (midMarks.includes("ຽ")) {
+        vowelRoman = "IA";
+      } else if (midMarks.includes("ື") || midMarks.includes("ຶ")) {
+        vowelRoman = "UE";
+      } else if (midMarks.includes("ູ") || midMarks.includes("ຸ")) {
+        vowelRoman = "OU";
+      } else if (midMarks.includes("ົ")) {
+        vowelRoman = "O";
+      } else if (midMarks.includes("າ") || midMarks.includes("ະ")) {
+        vowelRoman = codaRoman === "I" ? "AI" : "A";
+      } else if (midMarks.includes("ີ") || midMarks.includes("ິ")) {
+        vowelRoman = "I";
+      } else if (midMarks.includes("ັ")) {
+        vowelRoman = codaRoman ? "A" : "AN";
+      } else if (!hasExplicitVowel && codaRoman) {
+        vowelRoman = codaRoman === "N" && onsetRoman === "PH" ? "O" : "A";
+      } else if (!hasExplicitVowel && !codaRoman) {
+        vowelRoman = "O";
+      }
+    }
+
+    let finalCoda = codaRoman;
+    if (finalCoda && vowelRoman.endsWith(finalCoda) && vowelRoman.length >= 2) {
+      finalCoda = "";
+    }
+
+    out += `${onsetRoman}${vowelRoman}${finalCoda}`;
+    i = idx;
   }
 
-  const femalePatterns = [
-    /^นาง\b/,
-    /^ผู้หญิง\b/,
-    /^มิส\b/,
-    /^ms\.?\b/,
-    /ນາງ/i,
-    /ຜູ້ຍິງ/i
-  ];
-  if (femalePatterns.some((re) => re.test(s))) {
-    return "Ms.";
-  }
-
-  return null;
+  return out.replace(/\s+/g, " ").trim().toUpperCase();
 }
 
-// ตัดคำนำหน้าออกจากข้อความก่อนนำไปถอดเป็นคาราโอเกะ
-function stripTitleWords(rawText) {
-  return String(rawText || "")
-    .replace(/\b(mr\.?|ms\.?|mrs\.?|miss)\b/gi, " ")
-    .replace(/(ท้าว|นาง|ผู้ชาย|ผู้หญิง|มิสเตอร์|มิส|ທ້າວ|ນາງ|ຜູ້ຊາຍ|ຜູ້ຍິງ)/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// แปลงคำภาษาลาวที่พูด -> ตัวอักษรคาราโอเกะตัวพิมพ์ใหญ่เบื้องต้น
 function laoToKaraokeRawUpper(laoText) {
   const cleaned = String(laoText || "").trim();
   if (!cleaned) return "";
 
+  if (LAO_KARAOKE_DICT[cleaned]) {
+    return LAO_KARAOKE_DICT[cleaned].toUpperCase();
+  }
+
   const words = cleaned.split(/\s+/);
-  const convertedWords = words.map((word) => {
-    if (/^(mr\.?|ms\.?)$/i.test(word)) {
-      return word.toUpperCase();
-    }
-
-    if (LAO_KARAOKE_DICT[word]) {
-      return LAO_KARAOKE_DICT[word];
-    }
-
-    let result = "";
-    let i = 0;
-
-    while (i < word.length) {
-      let matchedDict = null;
-
-      for (let len = Math.min(6, word.length - i); len >= 2; len--) {
-        const sub = word.slice(i, i + len);
-        if (LAO_KARAOKE_DICT[sub]) {
-          matchedDict = { value: LAO_KARAOKE_DICT[sub], step: len };
-          break;
-        }
-      }
-
-      if (matchedDict) {
-        result += matchedDict.value;
-        i += matchedDict.step;
-        continue;
-      }
-
-      const ch = word[i];
-      if (Object.prototype.hasOwnProperty.call(LAO_TO_KARAOKE_MAP, ch)) {
-        result += LAO_TO_KARAOKE_MAP[ch];
-      } else if (/[A-Za-z0-9.]/.test(ch)) {
-        result += ch.toUpperCase();
-      }
-      i += 1;
-    }
-
-    return result;
-  });
+  const convertedWords = words.map((word) => romanizeLaoWordOfficial(word)).filter(Boolean);
 
   return convertedWords
     .join(" ")
@@ -941,11 +1143,421 @@ function formatKaraokeNameByRule(text, forcedPrefix = null) {
   return parts.join(" ");
 }
 
+// =========================================================================
+// ระบบแก้ไขทุกรายการของแถว (Edit Full Row Modal)
+// =========================================================================
+
+function buildOfficialEnglishNameFromLao(laoText) {
+  const cleanLao = formatLaoNameSpacing(laoText);
+  if (!cleanLao) return "";
+  const detectedPrefix = detectTitlePrefix(cleanLao);
+  const namePartRaw = stripTitleWords(cleanLao);
+  return formatKaraokeNameByRule(namePartRaw, detectedPrefix);
+}
+
+function openEditNameModal(rowIndex) {
+  if (typeof rowIndex !== "number" || rowIndex < 0 || rowIndex >= rows.length) return;
+  stopVoice();
+  const target = rows[rowIndex];
+  editingRowIndex = rowIndex;
+  editEnNameManualOverride = false;
+
+  const modalEl = document.getElementById("editNameModal");
+  const subEl = document.getElementById("editNameModalSubtitle");
+
+  if (subEl) {
+    subEl.textContent = `ລຳດັບທີ່ ${rowIndex + 1} | ລະຫັດນັກຮຽນ: ${target.studentCode || "-"}`;
+  }
+
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val ?? "";
+  };
+
+  setVal("editExamDateInput", target.examDate || DEFAULT_EXAM_DATE);
+  setVal("editStudentCodeInput", target.studentCode || "");
+  setVal("editLaoNameInput", target.laoName || "");
+  setVal("editEnNameInput", target.enName || buildOfficialEnglishNameFromLao(target.laoName || ""));
+  setVal("editBirthDateInput", target.birthDate || "");
+  setVal("editBirthVillageInput", target.birthVillage || DEFAULT_BIRTH_VILLAGE);
+  setVal("editDistrictInput", target.district || DEFAULT_DISTRICT);
+  setVal("editProvinceInput", target.province || DEFAULT_PROVINCE);
+  setVal("editNationalityInput", target.nationality || DEFAULT_NATIONALITY);
+  setVal("editOccupationInput", target.occupation || DEFAULT_OCCUPATION);
+  setVal("editBatchSetInput", target.batchSet || DEFAULT_BATCH_SET);
+  setVal("editPhoneInput", target.phone || "");
+  setVal("editLicenseTypeInput", target.licenseType || DEFAULT_LICENSE_TYPE);
+  setVal("editSchoolNameInput", target.schoolName || DEFAULT_SCHOOL_NAME);
+  setVal("editOtherInfoInput", target.otherInfo || DEFAULT_OTHER_INFO);
+
+  if (modalEl) {
+    modalEl.classList.add("open");
+  }
+  const laoInp = document.getElementById("editLaoNameInput");
+  if (laoInp) {
+    laoInp.focus();
+  }
+}
+
+function closeEditNameModal() {
+  editingRowIndex = null;
+  editEnNameManualOverride = false;
+  const modalEl = document.getElementById("editNameModal");
+  if (modalEl) {
+    modalEl.classList.remove("open");
+  }
+}
+
+function handleEditModalBackdropClick(event) {
+  if (event && event.target && event.target.id === "editNameModal") {
+    closeEditNameModal();
+  }
+}
+
+function reRomanizeEditName() {
+  const laoInp = document.getElementById("editLaoNameInput");
+  const enInp = document.getElementById("editEnNameInput");
+  if (!laoInp || !enInp) return;
+  laoInp.value = formatLaoNameSpacing(laoInp.value);
+  editEnNameManualOverride = false;
+  enInp.value = buildOfficialEnglishNameFromLao(laoInp.value);
+  enInp.focus();
+}
+
+function bindEditNameModalEvents() {
+  const laoInp = document.getElementById("editLaoNameInput");
+  const enInp = document.getElementById("editEnNameInput");
+  const examInp = document.getElementById("editExamDateInput");
+  const birthInp = document.getElementById("editBirthDateInput");
+
+  if (laoInp) {
+    laoInp.addEventListener("input", () => {
+      const formatted = formatLaoNameSpacing(laoInp.value);
+      if (formatted !== laoInp.value) {
+        laoInp.value = formatted;
+      }
+      if (!editEnNameManualOverride && enInp) {
+        enInp.value = buildOfficialEnglishNameFromLao(laoInp.value);
+      }
+    });
+  }
+
+  if (enInp) {
+    enInp.addEventListener("input", () => {
+      editEnNameManualOverride = true;
+    });
+  }
+
+  if (examInp) {
+    examInp.addEventListener("blur", () => {
+      if (examInp.value.trim()) {
+        examInp.value = formatDateWithSlash(examInp.value);
+      }
+    });
+  }
+
+  if (birthInp) {
+    birthInp.addEventListener("blur", () => {
+      if (birthInp.value.trim()) {
+        birthInp.value = formatDateWithSlash(birthInp.value);
+      }
+    });
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && editingRowIndex !== null) {
+      closeEditNameModal();
+    }
+  });
+}
+
+async function saveEditedNameRow() {
+  if (typeof editingRowIndex !== "number" || editingRowIndex < 0 || editingRowIndex >= rows.length) {
+    closeEditNameModal();
+    return;
+  }
+
+  const getEditVal = (id) => {
+    const el = document.getElementById(id);
+    return el ? String(el.value ?? "").trim() : "";
+  };
+
+  const nextExamDate = formatDateWithSlash(getEditVal("editExamDateInput"));
+  const nextStudentCode = getEditVal("editStudentCodeInput");
+  const nextLaoName = formatLaoNameSpacing(getEditVal("editLaoNameInput"));
+  let nextEnName = String(getEditVal("editEnNameInput")).replace(/\s+/g, " ").trim();
+  const nextBirthDate = formatDateWithSlash(getEditVal("editBirthDateInput"));
+  const nextBirthVillage = getEditVal("editBirthVillageInput");
+  const nextDistrict = getEditVal("editDistrictInput");
+  const nextProvince = getEditVal("editProvinceInput");
+  const nextNationality = getEditVal("editNationalityInput");
+  const nextOccupation = getEditVal("editOccupationInput");
+  const nextBatchSet = getEditVal("editBatchSetInput");
+  const nextPhone = getEditVal("editPhoneInput");
+  const nextLicenseType = getEditVal("editLicenseTypeInput");
+  const nextSchoolName = getEditVal("editSchoolNameInput") || DEFAULT_SCHOOL_NAME;
+  const nextOtherInfo = getEditVal("editOtherInfoInput") || DEFAULT_OTHER_INFO;
+
+  if (!nextLaoName) {
+    alert("กรุณากรอกชื่อภาษาลาวด้วยครับ");
+    const laoInp = document.getElementById("editLaoNameInput");
+    if (laoInp) laoInp.focus();
+    return;
+  }
+
+  if (nextStudentCode && isDuplicateStudentCode(nextStudentCode, editingRowIndex)) {
+    alert(`รหัสนักเรียน "${nextStudentCode}" มีอยู่ในรายการอื่นแล้วครับ กรุณาใช้รหัสอื่นที่ไม่ซ้ำกัน`);
+    const codeInp = document.getElementById("editStudentCodeInput");
+    if (codeInp) {
+      codeInp.focus();
+      codeInp.select();
+    }
+    return;
+  }
+
+  if (!nextEnName) {
+    nextEnName = buildOfficialEnglishNameFromLao(nextLaoName);
+  } else if (!editEnNameManualOverride) {
+    nextEnName = buildOfficialEnglishNameFromLao(nextLaoName);
+  }
+
+  const oldRow = { ...rows[editingRowIndex] };
+  const updatedRow = {
+    ...oldRow,
+    examDate: nextExamDate,
+    studentCode: nextStudentCode,
+    laoName: nextLaoName,
+    enName: nextEnName,
+    birthDate: nextBirthDate,
+    birthVillage: nextBirthVillage,
+    district: nextDistrict,
+    province: nextProvince,
+    nationality: nextNationality,
+    occupation: nextOccupation,
+    batchSet: nextBatchSet,
+    phone: nextPhone,
+    licenseType: nextLicenseType,
+    schoolName: nextSchoolName,
+    otherInfo: nextOtherInfo
+  };
+
+  rows[editingRowIndex] = updatedRow;
+  rows = sortRowsByStudentCode(rows);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+  } catch (_) {}
+
+  renderTable();
+  initStudentCodeField(false);
+  closeEditNameModal();
+
+  if (cloudSyncUrl) {
+    try {
+      const oldKey = normalizeCodeKey(oldRow.studentCode).replace(/[^A-Z0-9_-]/g, "");
+      const newKey = normalizeCodeKey(updatedRow.studentCode).replace(/[^A-Z0-9_-]/g, "");
+      if (oldKey && newKey && oldKey !== newKey) {
+        const endpoint = normalizeFirebaseEndpoint(cloudSyncUrl);
+        const baseUrl = endpoint.replace(/\.json$/, "");
+        await fetchWithTimeout(`${baseUrl}/${oldKey}.json`, { method: "DELETE" }, FETCH_TIMEOUT_MS).catch(() => {});
+      }
+      await pushRowToCloud(updatedRow);
+    } catch (err) {
+      connectionState = "offline";
+      scheduleSyncInterval(OFFLINE_RETRY_INTERVAL_MS);
+      updateSyncStatusLabel(`ແກ້ໄຂໃນເຄື່ອງແລ້ວ (ອອນລາຍຂັດຂ້ອງ: ${err.message})`, "offline", "ເຊື່ອມຕໍ່ບໍ່ໄດ້");
+    }
+  }
+}
+
+// =========================================================================
+
+function wordsToNumberDigits(text) {
+  let s = String(text || "").trim().toLowerCase();
+  if (!s) return "";
+
+  const thaiDigits = "๐๑๒๓๔๕๖๗๘๙";
+  s = s.replace(/[๐-๙]/g, (d) => String(thaiDigits.indexOf(d)));
+
+  const replacements = [
+    [/ສອງພັນ/g, "2000 "],
+    [/ຫນຶ່ງພັນ/g, "1000 "],
+    [/หนึ่งพัน/g, "1000 "],
+    [/สองพัน/g, "2000 "],
+    [/ຊາວເອັດ|ຊາວໜຶ່ງ/g, "21 "],
+    [/ยี่สิบเอ็ด/g, "21 "],
+    [/ຊາວ/g, "20 "],
+    [/ยี่สิบ/g, "20 "],
+    [/ສາມສິບ/g, "30 "],
+    [/สามสิบ/g, "30 "],
+    [/ສິບເອັດ/g, "11 "],
+    [/สิบเอ็ด/g, "11 "],
+    [/ສິບສອງ/g, "12 "],
+    [/สิบสอง/g, "12 "],
+    [/ສິບ/g, "10 "],
+    [/สิบ/g, "10 "],
+    [/ຮ້ອຍ/g, "00 "],
+    [/ร้อย/g, "00 "],
+    [/ສູນ|ศูนย์|zero/g, "0 "],
+    [/ໜຶ່ງ|ຫນຶ່ງ|หนึ่ง|one/g, "1 "],
+    [/ສອງ|สอง|two/g, "2 "],
+    [/ສາມ|สาม|three/g, "3 "],
+    [/ສີ່|สี่|four/g, "4 "],
+    [/ຫ້າ|ห้า|five/g, "5 "],
+    [/ຫົກ|หก|six/g, "6 "],
+    [/ເຈັດ|เจ็ด|seven/g, "7 "],
+    [/ແປດ|แปด|eight/g, "8 "],
+    [/ເກົ້າ|เก้า|nine/g, "9 "]
+  ];
+
+  for (const [pattern, val] of replacements) {
+    s = s.replace(pattern, val);
+  }
+
+  return s;
+}
+
+function extractDateSegments(rawText) {
+  const converted = wordsToNumberDigits(rawText)
+    .replace(/[\/\-.,\\]+/g, " ")
+    .replace(/[^0-9\s]/g, " ")
+    .trim();
+
+  if (!converted) return [];
+
+  const tokens = converted.split(/\s+/).filter(Boolean);
+  const segments = [];
+
+  for (const tok of tokens) {
+    if (/^\d{8}$/.test(tok)) {
+      segments.push(tok.slice(0, 2), tok.slice(2, 4), tok.slice(4, 8));
+    } else if (/^\d{6}$/.test(tok)) {
+      segments.push(tok.slice(0, 2), tok.slice(2, 4), `20${tok.slice(4, 6)}`);
+    } else {
+      segments.push(tok);
+    }
+  }
+
+  return segments;
+}
+
+function pad2(numStr) {
+  const clean = String(numStr || "").replace(/\D/g, "");
+  if (!clean) return "";
+  return clean.length === 1 ? `0${clean}` : clean.slice(0, 2);
+}
+
+function normalizeYear(yearStr) {
+  const clean = String(yearStr || "").replace(/\D/g, "");
+  if (!clean) return "";
+  if (clean.length === 2) {
+    const n = Number(clean);
+    return n >= 50 ? `25${clean}` : `20${clean}`;
+  }
+  return clean.slice(0, 4);
+}
+
+function formatDateWithSlash(text) {
+  const segs = extractDateSegments(text);
+  if (segs.length === 0) {
+    return String(text || "").replace(/\s+/g, " ").trim();
+  }
+
+  if (segs.length === 1) {
+    return segs[0].length <= 2 ? pad2(segs[0]) : segs[0];
+  }
+
+  if (segs.length === 2) {
+    return `${pad2(segs[0])}/${pad2(segs[1])}`;
+  }
+
+  const day = pad2(segs[0]);
+  const month = pad2(segs[1]);
+  const year = normalizeYear(segs[2]);
+  const rest = segs.slice(3).map((x) => x.trim()).filter(Boolean);
+
+  const base = year ? `${day}/${month}/${year}` : `${day}/${month}`;
+  return rest.length > 0 ? `${base}/${rest.join("/")}` : base;
+}
+
+function formatLaoNameSpacing(text) {
+  let s = String(text || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+
+  s = s.replace(/^(ท้าว|นาง|ທ້າວ|ນາງ)(?=\S)/g, "$1 ");
+  s = s.replace(/^(ທ\.|ນ\.)(?=\S)/g, "$1 ");
+  s = s.replace(/(\s|^)(ท้าว|นาง|ທ້າວ|ນາງ)(?=[^\s])/g, "$1$2 ");
+
+  return s.replace(/\s+/g, " ").trim();
+}
+
+function bindLaoNameAutoSpacing() {
+  const laoEl = document.getElementById("laoName");
+  if (!laoEl) return;
+
+  laoEl.addEventListener("input", () => {
+    const start = laoEl.selectionStart;
+    const before = laoEl.value;
+    const formatted = formatLaoNameSpacing(before);
+    if (formatted !== before) {
+      laoEl.value = formatted;
+      if (typeof start === "number") {
+        const diff = formatted.length - before.length;
+        const nextPos = Math.max(0, start + diff);
+        laoEl.setSelectionRange(nextPos, nextPos);
+      }
+    }
+    syncEnglishNameFromLaoInput(laoEl.value);
+  });
+
+  laoEl.addEventListener("blur", () => {
+    laoEl.value = formatLaoNameSpacing(laoEl.value);
+    syncEnglishNameFromLaoInput(laoEl.value);
+  });
+}
+
+function detectTitlePrefix(rawText) {
+  const s = String(rawText || "").trim().toLowerCase();
+  if (!s) return null;
+
+  const malePatterns = [
+    /^ท้าว\b/,
+    /^ผู้ชาย\b/,
+    /^มิสเตอร์\b/,
+    /^mr\.?\b/,
+    /ທ້າວ/i,
+    /ຜູ້ຊາຍ/i
+  ];
+  if (malePatterns.some((re) => re.test(s))) {
+    return "Mr.";
+  }
+
+  const femalePatterns = [
+    /^นาง\b/,
+    /^ผู้หญิง\b/,
+    /^มิส\b/,
+    /^ms\.?\b/,
+    /ນາງ/i,
+    /ຜູ້ຍິງ/i
+  ];
+  if (femalePatterns.some((re) => re.test(s))) {
+    return "Ms.";
+  }
+
+  return null;
+}
+
+function stripTitleWords(rawText) {
+  return String(rawText || "")
+    .replace(/\b(mr\.?|ms\.?|mrs\.?|miss)\b/gi, " ")
+    .replace(/(ท้าว|นาง|ผู้ชาย|ผู้หญิง|มิสเตอร์|มิส|ທ້າວ|ນາງ|ຜູ້ຊາຍ|ຜູ້ຍິງ)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function isDateField(inputId) {
   return inputId === "examDate" || inputId === "birthDate";
 }
 
-// แปลงข้อความที่พูดเป็นรูปแบบคาราโอเกะสำหรับช่อง Name&Surname (enName)
 function applyKaraokeToElement(el, newPart, options = {}) {
   if (!el) return;
   const {
@@ -972,7 +1584,6 @@ function applyKaraokeToElement(el, newPart, options = {}) {
   el.value = formatKaraokeNameByRule(mergedUpper, detectedPrefix);
 }
 
-// อัปเดตชื่อภาษาอังกฤษ (enName) จากชื่อภาษาลาวปัจจุบันในช่อง laoName แบบอัตโนมัติ
 function syncEnglishNameFromLaoInput(laoText, meta = {}) {
   const enEl = document.getElementById("enName");
   if (!enEl) return;
@@ -1024,7 +1635,6 @@ function appendTranscriptWithPause(el, newPart, isKaraoke) {
     el.value = formatLaoNameSpacing(combined);
   }
 
-  // เมื่อพูดในช่อง ຊື່ພາສາລາວ ให้แปลงเป็นภาษาอังกฤษลงช่อง Name&Surname ให้อัตโนมัติทันที
   if (inputId === "laoName") {
     syncEnglishNameFromLaoInput(el.value);
   }
@@ -1154,7 +1764,6 @@ async function addRow() {
     return;
   }
 
-  // หากเชื่อมต่อ Cloud อยู่ ให้ดึงข้อมูลล่าสุดก่อนบันทึกเพื่อเช็กว่าอาจารย์ท่านอื่นเพิ่งใช้รหัสนี้ไปหรือไม่ (แต่ไม่ให้ค้างหากเชื่อมต่อไม่ได้)
   if (cloudSyncUrl && connectionState !== "offline") {
     try {
       await pullRowsFromCloud(false);
@@ -1196,6 +1805,31 @@ async function addRow() {
 
   const autoNextCode = computeNextGlobalStudentCode(data.studentCode || DEFAULT_INITIAL_STUDENT_CODE);
   resetForm(autoNextCode);
+}
+
+async function deleteSingleRow(rowIndex) {
+  if (typeof rowIndex !== "number" || rowIndex < 0 || rowIndex >= rows.length) return;
+  const target = rows[rowIndex];
+  const labelText = [target.studentCode, target.laoName].filter(Boolean).join(" - ") || `ລຳດັບທີ່ ${rowIndex + 1}`;
+  if (!confirm(`ต้องการลบรายชื่อ "${labelText}" ใช่ไหมครับ?`)) return;
+
+  rows.splice(rowIndex, 1);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+  } catch (_) {}
+
+  renderTable();
+  initStudentCodeField(false);
+
+  if (cloudSyncUrl) {
+    try {
+      await deleteRowFromCloud(target, rowIndex);
+    } catch (err) {
+      connectionState = "offline";
+      scheduleSyncInterval(OFFLINE_RETRY_INTERVAL_MS);
+      updateSyncStatusLabel(`ລົບໃນເຄື່ອງແລ້ວ (ອອນລາຍຂັດຂ້ອງ: ${err.message})`, "offline", "ເຊື່ອມຕໍ່ບໍ່ໄດ້");
+    }
+  }
 }
 
 function buildAutoFillPayload(r, index = 0) {
@@ -1381,6 +2015,8 @@ function renderTable() {
       <td>
         <button type="button" class="copy-btn" onclick="copyRowForAutoFill(${idx}, this)">📋 ສົ່ງໄປກອກ</button>
         <button type="button" class="row-print-btn" onclick="openPrintPage(${idx})">🖨️ Print</button>
+        <button type="button" class="row-edit-btn" onclick="openEditNameModal(${idx})">✏️ ແກ້ໄຂ</button>
+        <button type="button" class="row-delete-btn" onclick="deleteSingleRow(${idx})">🗑️ ລົບ</button>
       </td>
       <td>${escapeHtml(r.examDate)}</td>
       <td>${escapeHtml(r.studentCode)}</td>
@@ -1395,8 +2031,8 @@ function renderTable() {
       <td>${escapeHtml(r.batchSet)}</td>
       <td>${escapeHtml(r.phone)}</td>
       <td>${escapeHtml(r.licenseType)}</td>
-      <td>${escapeHtml(DEFAULT_SCHOOL_NAME)}</td>
-      <td>${escapeHtml(DEFAULT_OTHER_INFO)}</td>
+      <td>${escapeHtml(r.schoolName || DEFAULT_SCHOOL_NAME)}</td>
+      <td>${escapeHtml(r.otherInfo || DEFAULT_OTHER_INFO)}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -1453,8 +2089,8 @@ function downloadCSV() {
       r.batchSet,
       r.phone,
       r.licenseType,
-      DEFAULT_SCHOOL_NAME,
-      DEFAULT_OTHER_INFO
+      r.schoolName || DEFAULT_SCHOOL_NAME,
+      r.otherInfo || DEFAULT_OTHER_INFO
     ].map(escapeCSV).join(","))
   ];
 
@@ -1593,7 +2229,6 @@ function escapeHtml(str) {
     document.addEventListener("DOMContentLoaded", initAllFastDates);
   }
 
-  // รองรับปุ่มที่กำหนด data-action หรือมีคำว่า บันทึก / เพิ่มแถว / พิมพ์ / ดาวน์โหลดCSV โดยไม่กระทบ onclick เดิม
   document.addEventListener("click", (e) => {
     const btn = e.target.closest("button, [role='button']");
     if (!btn) return;

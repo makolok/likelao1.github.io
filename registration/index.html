@@ -177,7 +177,7 @@
     }
     .copy-btn {
       padding: 5px 10px;
-      font-size: 13px;
+      font-size: 12px;
       background: #16a34a;
       color: #fff;
       border: none;
@@ -190,6 +190,25 @@
       padding: 5px 9px;
       font-size: 12px;
       background: #0f766e;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      margin-left: 4px;
+    }
+    .row-edit-btn {
+      padding: 5px 9px;
+      font-size: 12px;
+      background: #f59e0b;
+      color: #111;
+      font-weight: bold;
+      border: none;
+      border-radius: 4px;
+      margin-left: 4px;
+    }
+    .row-delete-btn {
+      padding: 5px 9px;
+      font-size: 12px;
+      background: #dc2626;
       color: #fff;
       border: none;
       border-radius: 4px;
@@ -269,6 +288,68 @@
       background: #f4f4f4;
     }
 
+    /* หน้าต่างแก้ไขทุกรายการของแถว */
+    .edit-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 9999;
+      overflow-y: auto;
+    }
+    .edit-modal-backdrop.open {
+      display: flex;
+    }
+    .edit-modal-box {
+      width: 100%;
+      max-width: 780px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 18px 20px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.25);
+    }
+    .edit-modal-title {
+      font-size: 18px;
+      font-weight: bold;
+      margin: 0 0 6px;
+      color: #0f172a;
+    }
+    .edit-modal-sub {
+      font-size: 13px;
+      color: #475569;
+      margin: 0 0 14px;
+    }
+    .edit-modal-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px 16px;
+    }
+    .edit-modal-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .edit-modal-field.full {
+      grid-column: 1 / -1;
+    }
+    .edit-modal-field label {
+      width: auto;
+      font-size: 14px;
+    }
+    .edit-modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 18px;
+      flex-wrap: wrap;
+    }
+
     @media (max-width: 900px) {
       body {
         padding: 0 12px 36px;
@@ -285,7 +366,7 @@
         font-size: 13px;
         padding: 8px 10px;
       }
-      .form-grid {
+      .form-grid, .edit-modal-grid {
         grid-template-columns: 1fr;
         gap: 14px;
       }
@@ -502,7 +583,7 @@
     <button type="button" id="copyFirstMatchedBtn" class="btn-filter-action" onclick="copyFirstMatchedRow(this)">📋 ກັອບຄົນທີ່ພົບ (1 ຄົນ)</button>
     <button type="button" id="copyFilteredQueueBtn" class="btn-filter-action" onclick="copyFilteredRowsQueue(this)">📦 ກັອບສະເພາະຜົນຄົ້ນຫາ</button>
     <button type="button" id="printFirstMatchedBtn" class="btn-filter-print" onclick="printFirstMatchedRow()">🖨️ Print ຄົນທີ່ພົບ</button>
-    <button type="button" class="btn-filter-clear" onclick="clearTableSearch()">✖ ລ້າງຄົ້ນຫາ</button>
+    <button type="button" id="clearSearchBtn" class="btn-filter-clear" onclick="clearTableSearch()">✖ ລ້າງຄົ້ນຫາ</button>
   </div>
 
   <div class="table-wrap">
@@ -510,7 +591,7 @@
       <thead>
         <tr>
           <th>#</th>
-          <th>ສົ່ງກອກ / Print</th>
+          <th>ສົ່ງກອກ / Print / ແກ້ໄຂ / ລົບ</th>
           <th>ວັນ​ທີ່​ຂໍ​ເສັງ</th>
           <th>ລະ​ຫັດ​ນັກ​ຮຽນ</th>
           <th>ຊື່ພາສາລາວ</th>
@@ -532,6 +613,123 @@
     </table>
   </div>
 
-  <script src="app.js?v=20261203_1"></script>
+  <!-- หน้าต่างแก้ไขทุกรายการของแถว -->
+  <div id="editNameModal" class="edit-modal-backdrop" onclick="handleEditModalBackdropClick(event)">
+    <div class="edit-modal-box">
+      <h3 class="edit-modal-title">✏️ ແກ້ໄຂຂໍ້ມູນທັງໝົດຂອງລາຍການ</h3>
+      <p id="editNameModalSubtitle" class="edit-modal-sub">ລະຫັດນັກຮຽນ: -</p>
+
+      <div class="edit-modal-grid">
+        <div class="edit-modal-field">
+          <label for="editExamDateInput">ວັນ​ທີ່​ຂໍ​ເສັງ:</label>
+          <input id="editExamDateInput" type="text" placeholder="ວັນ/ເດືອນ/ປີ" />
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editStudentCodeInput">ລະ​ຫັດ​ນັກ​ຮຽນ:</label>
+          <input id="editStudentCodeInput" type="text" placeholder="ລະຫັດນັກຮຽນ" />
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editLaoNameInput">ຊື່ພາສາລາວ:</label>
+          <input id="editLaoNameInput" type="text" placeholder="ຊື່ ແລະ ນາມສະກຸນ (ລາວ)" />
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editEnNameInput">Name&amp;Surname (ພາສາອັງກິດ / ພາສປອດ):</label>
+          <div class="input-group">
+            <input id="editEnNameInput" type="text" placeholder="Full Name (English)" />
+            <button type="button" onclick="reRomanizeEditName()">🔄 ແປງໃໝ່</button>
+          </div>
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editBirthDateInput">ເກີດວັນ/ເດືອນ/ປີ:</label>
+          <input id="editBirthDateInput" type="text" placeholder="ວັນ/ເດືອນ/ປີເກີດ" />
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editBirthVillageInput">ເກີດຢູ່ ບ້ານ:</label>
+          <select id="editBirthVillageInput">
+            <option value="">-- ເລືອກບ້ານເກີດ --</option>
+            <option value="ໜອງໄກ່ໂອກ">ໜອງໄກ່ໂອກ</option>
+            <option value="ດາກບ໋ອກ">ດາກບ໋ອກ</option>
+            <option value="ວັງຕັດນ້ອຍ">ວັງຕັດນ້ອຍ</option>
+            <option value="ວັງຕັດໃຫຍ່">ວັງຕັດໃຫຍ່</option>
+          </select>
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editDistrictInput">ເມືອງ:</label>
+          <input id="editDistrictInput" type="text" placeholder="ເມືອງ" />
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editProvinceInput">ແຂວງ:</label>
+          <input id="editProvinceInput" type="text" placeholder="ແຂວງ" />
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editNationalityInput">ສັນຊາດ:</label>
+          <input id="editNationalityInput" type="text" placeholder="ສັນຊາດ" />
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editOccupationInput">ອາຊີບ:</label>
+          <select id="editOccupationInput">
+            <option value="">-- ເລືອກອາຊີບ --</option>
+            <option value="ປະຊາຊົນ">ປະຊາຊົນ</option>
+            <option value="ພະນັກງານ">ພະນັກງານ</option>
+            <option value="ນັກຮຽນ">ນັກຮຽນ</option>
+            <option value="ນັກສຶກສາ">ນັກສຶກສາ</option>
+            <option value="ຄ້າຂາຍ">ຄ້າຂາຍ</option>
+          </select>
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editBatchSetInput">ຊຸດ:</label>
+          <select id="editBatchSetInput">
+            <option value="">-- ເລືອກຊຸດ --</option>
+          </select>
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editPhoneInput">ໂທລະສັບ:</label>
+          <input id="editPhoneInput" type="text" placeholder="ເບີໂທລະສັບ" />
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editLicenseTypeInput">ປະ​ເພດ:</label>
+          <select id="editLicenseTypeInput">
+            <option value="">-- ເລືອກປະເພດໃບຂັບຂີ່ --</option>
+            <option value="A">A</option>
+            <option value="B">B</option>
+            <option value="C">C</option>
+            <option value="D">D</option>
+            <option value="AB">AB</option>
+            <option value="BC">BC</option>
+            <option value="ABC">ABC</option>
+          </select>
+        </div>
+
+        <div class="edit-modal-field">
+          <label for="editSchoolNameInput">ຊື່ໂຮງຮຽນ:</label>
+          <input id="editSchoolNameInput" type="text" placeholder="ຊື່ໂຮງຮຽນ" />
+        </div>
+
+        <div class="edit-modal-field full">
+          <label for="editOtherInfoInput">ຂໍ້ມູນອື່ນໆ:</label>
+          <input id="editOtherInfoInput" type="text" placeholder="ຂໍ້ມູນອື່ນໆ" />
+        </div>
+      </div>
+
+      <div class="edit-modal-actions">
+        <button type="button" onclick="closeEditNameModal()">✖ ຍົກເລີກ</button>
+        <button type="button" class="btn-primary" onclick="saveEditedNameRow()">💾 ບັນທຶກການແກ້ໄຂ</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=20261203_4"></script>
 </body>
 </html>
