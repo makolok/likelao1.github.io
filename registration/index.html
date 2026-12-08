@@ -262,6 +262,14 @@
       border-color: #115e59;
       font-weight: bold;
     }
+    .btn-filter-dedupe {
+      padding: 7px 11px;
+      font-size: 13px;
+      background: #d97706;
+      color: #fff;
+      border-color: #b45309;
+      font-weight: bold;
+    }
     .btn-filter-clear {
       padding: 7px 10px;
       font-size: 13px;
@@ -583,6 +591,7 @@
     <button type="button" id="copyFirstMatchedBtn" class="btn-filter-action" onclick="copyFirstMatchedRow(this)">📋 ກັອບຄົນທີ່ພົບ (1 ຄົນ)</button>
     <button type="button" id="copyFilteredQueueBtn" class="btn-filter-action" onclick="copyFilteredRowsQueue(this)">📦 ກັອບສະເພາະຜົນຄົ້ນຫາ</button>
     <button type="button" id="printFirstMatchedBtn" class="btn-filter-print" onclick="printFirstMatchedRow()">🖨️ Print ຄົນທີ່ພົບ</button>
+    <button type="button" id="removeDuplicateNamesBtn" class="btn-filter-dedupe" onclick="removeDuplicateNameRows()">🧹 ລົບລາຍຊື່ຊ້ຳ</button>
     <button type="button" id="clearSearchBtn" class="btn-filter-clear" onclick="clearTableSearch()">✖ ລ້າງຄົ້ນຫາ</button>
   </div>
 
@@ -730,6 +739,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261203_4"></script>
+  <script src="app.js?v=20261206_1"></script>
 </body>
 </html>
